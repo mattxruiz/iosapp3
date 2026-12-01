@@ -343,27 +343,33 @@ export default function AccountSidebar({
             onSelect={(value) =>
               onChangeSettings((current) => ({
                 ...current,
-                appLockEnabled: value === 'on',
+                // Lock only arms with a passcode of at least 4 digits.
+                appLockEnabled: value === 'on' && current.appLockPin.length >= 4,
               }))
             }
           />
-          {settings.appLockEnabled ? (
-            <TextInput
-              style={styles.pinInput}
-              value={settings.appLockPin}
-              onChangeText={(appLockPin) =>
-                onChangeSettings((current) => ({
-                  ...current,
-                  appLockPin: appLockPin.replace(/[^0-9]/g, '').slice(0, 6),
-                }))
-              }
-              keyboardType="number-pad"
-              secureTextEntry
-              maxLength={6}
-              placeholder="App passcode"
-              placeholderTextColor="#71717a"
-            />
-          ) : null}
+          <TextInput
+            style={styles.pinInput}
+            value={settings.appLockPin}
+            onChangeText={(raw) => {
+              const appLockPin = raw.replace(/[^0-9]/g, '').slice(0, 6);
+              onChangeSettings((current) => ({
+                ...current,
+                appLockPin,
+                appLockEnabled: current.appLockEnabled && appLockPin.length >= 4,
+              }));
+            }}
+            keyboardType="number-pad"
+            secureTextEntry
+            maxLength={6}
+            placeholder="Passcode (min 4 digits)"
+            placeholderTextColor="#71717a"
+          />
+          <Text style={styles.muted}>
+            {settings.appLockPin.length < 4
+              ? `At least 4 digits required (${settings.appLockPin.length}/4)`
+              : `Passcode set · ${settings.appLockPin.length} digits`}
+          </Text>
 
           {user ? (
             <Pressable

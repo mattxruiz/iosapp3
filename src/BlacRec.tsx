@@ -142,7 +142,6 @@ export default function BlacRec() {
   const {
     user,
     quota,
-    quotaLabel,
     recordConsumedSeconds,
     queueRecordingUpload,
     flushUploads,
@@ -397,34 +396,11 @@ export default function BlacRec() {
     if (covering || needsAppLock || !settingsReady) {
       return;
     }
-    let armed = false;
-    let lastVolume = 0.5;
-    let release: (() => Promise<void>) | null = null;
     let cancelled = false;
-
     void (async () => {
       try {
-        const current = await VolumeManager.getVolume();
-        if (cancelled) {
-          return;
-        }
-        previousVolumeRef.current = current.volume;
-        await VolumeManager.showNativeVolumeUI({ enabled: false });
-        // Park mid-scale so every vol-down is detectable (floor/ceiling miss taps).
-        await VolumeManager.setVolume(0.5, { showUI: false, playSound: false }).catch(() => {});
-        lastVolume = 0.5;
-        const listener = VolumeManager.addVolumeListener((result) => {
-          if (!armed) {
-            lastVolume = result.volume;
-            return;
-          }
-          const delta = result.volume - lastVolume;
-          const goingDown =
-            delta < -0.008 ||
-            (lastVolume <= 0.04 && result.volume <= lastVolume) ||
-            (lastVolume <= 0.02 && result.volume <= 0.02);
-          lastVolume = result.volume;
-          if (!goingDown || phaseRef.current !== 'idle') {
+        await parkVolumeListener(() => {
+          if (cancelled || phaseRef.current !== 'idle') {
             return;
           }
           const now = Date.now();
@@ -432,27 +408,8 @@ export default function BlacRec() {
             return;
           }
           lastStartTapRef.current = now;
-          // Nudge volume back up so the next press still has room to drop.
-          void VolumeManager.setVolume(0.55, { showUI: false, playSound: false }).catch(() => {});
-          lastVolume = 0.55;
           void startRef.current();
         });
-        const timer = setTimeout(() => {
-          armed = true;
-        }, 250);
-        release = async () => {
-          clearTimeout(timer);
-          armed = false;
-          listener.remove();
-          if (previousVolumeRef.current != null && phaseRef.current === 'idle') {
-            await VolumeManager.setVolume(previousVolumeRef.current, {
-              showUI: false,
-              playSound: false,
-            }).catch(() => {});
-            previousVolumeRef.current = null;
-          }
-          await VolumeManager.showNativeVolumeUI({ enabled: true }).catch(() => {});
-        };
       } catch {
         // Installed app only.
       }
@@ -460,7 +417,12 @@ export default function BlacRec() {
 
     return () => {
       cancelled = true;
-      void release?.();
+      // Standby/recording already replaced releaseVolumeRef — do not tear theirs down.
+      if (phaseRef.current === 'idle') {
+        const release = releaseVolumeRef.current;
+        releaseVolumeRef.current = null;
+        void release?.();
+      }
     };
   }, [covering, needsAppLock, settingsReady]);
 
@@ -653,16 +615,19 @@ export default function BlacRec() {
       return;
     }
     keepStandbyRef.current = true;
+    setLockSurface('lock');
+    lastLitSurfaceRef.current = 'lock';
+    setPlaylistIndex(0);
+    setHudVisible(false);
+    setMessage(null);
     setPhase('standby');
+    await activateKeepAwakeAsync().catch(() => {});
+    previousBrightnessRef.current = await Brightness.getBrightnessAsync().catch(() => null);
     try {
-      await activateKeepAwakeAsync();
-      previousBrightnessRef.current = await Brightness.getBrightnessAsync().catch(() => null);
       await armStandbyVolumeButtons();
     } catch (error) {
-      keepStandbyRef.current = false;
-      setPhase('idle');
+      // Stay on cover — volume arm can retry via badge tap exit / re-enter.
       setMessage(errorText(error));
-      await finishCover();
     }
   }
 
@@ -791,7 +756,7 @@ export default function BlacRec() {
         const text = errorText(error);
         if (/audio|microphone|mic/i.test(text)) {
           setSettings((current) => ({ ...current, mic: false }));
-          setMessage('Audio blocked. Sound Off — tap Rec for silent video.');
+          setMessage('Audio blocked. Sound Off — press vol↓ for silent video.');
         } else {
           setMessage(text);
         }
@@ -916,12 +881,12 @@ export default function BlacRec() {
         const granted = await microphonePermission.requestPermission();
         if (!granted) {
           setSettings((current) => ({ ...current, mic: false }));
-          setMessage('Mic denied. Sound Off — tap Rec again.');
+          setMessage('Mic denied. Sound Off — press vol↓ again.');
           return;
         }
       } else {
         setSettings((current) => ({ ...current, mic: false }));
-        setMessage('Mic blocked. Sound Off — tap Rec again.');
+        setMessage('Mic blocked. Sound Off — press vol↓ again.');
         return;
       }
     }
@@ -966,7 +931,7 @@ export default function BlacRec() {
       const text = errorText(error);
       if (/audio|microphone|mic/i.test(text)) {
         setSettings((current) => ({ ...current, mic: false }));
-        setMessage('Audio blocked. Sound Off — tap Rec again.');
+        setMessage('Audio blocked. Sound Off — press vol↓ again.');
       } else {
         setMessage(text);
       }
@@ -1627,9 +1592,13 @@ export default function BlacRec() {
             />
           ) : null}
           {phase === 'standby' ? (
-            <View style={styles.standbyBadge} pointerEvents="none">
-              <Text style={styles.standbyBadgeText}>Standby · double vol↓ rec</Text>
-            </View>
+            <Pressable
+              style={styles.standbyBadge}
+              onPress={() => void exitStandbyRef.current()}
+              hitSlop={12}
+            >
+              <Text style={styles.standbyBadgeText}>Standby · double vol↓ rec · tap exit</Text>
+            </Pressable>
           ) : null}
           {markFlash ? <View style={styles.markFlash} pointerEvents="none" /> : null}
         </View>
@@ -1827,20 +1796,6 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
   },
-  recChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: 'rgba(28,28,30,0.85)',
-    borderRadius: 14,
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(255,255,255,0.16)',
-  },
-  recChipDisabled: { opacity: 0.45 },
-  recDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: '#a1a1aa' },
-  recChipLabel: { color: '#e4e4e7', fontSize: 13, fontWeight: '600' },
   topBarSpacer: {
     width: 40,
   },
@@ -1944,14 +1899,6 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 17,
   },
-  tipBox: {
-    backgroundColor: '#18181b',
-    borderRadius: 12,
-    padding: 12,
-    gap: 8,
-  },
-  tipTitle: { color: '#fff', fontWeight: '700', fontSize: 14 },
-  tipDismiss: { color: '#60a5fa', fontWeight: '600', marginTop: 2 },
   message: {
     color: '#fff',
     backgroundColor: '#27272a',

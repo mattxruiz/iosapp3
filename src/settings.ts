@@ -42,7 +42,7 @@ export type UserPreset = {
   updatedAt: number;
   snapshot: Omit<
     Settings,
-    'userPresets' | 'activeUserPresetId' | 'tipsDismissed' | 'appLockPin' | 'appLockEnabled'
+    'userPresets' | 'activeUserPresetId' | 'appLockPin' | 'appLockEnabled'
   >;
 };
 
@@ -70,7 +70,6 @@ export type Settings = {
   splitMinutes: SplitMinutes;
   playlistUris: string[];
   playlistSeconds: number;
-  tipsDismissed: boolean;
   autoSaveToPhotos: boolean;
   /** Keep recording when user leaves the app to use the phone normally. */
   usePhoneRegularly: boolean;
@@ -104,7 +103,6 @@ export const DEFAULT_SETTINGS: Settings = {
   splitMinutes: 20,
   playlistUris: [],
   playlistSeconds: 45,
-  tipsDismissed: false,
   autoSaveToPhotos: true,
   usePhoneRegularly: false,
   cameraZoom: null,
@@ -304,7 +302,6 @@ function snapshotFromSettings(settings: Settings): UserPreset['snapshot'] {
   const {
     userPresets: _u,
     activeUserPresetId: _a,
-    tipsDismissed: _t,
     appLockPin: _p,
     appLockEnabled: _e,
     ...rest
@@ -324,7 +321,6 @@ export function applyUserPreset(settings: Settings, preset: UserPreset): Setting
     ...snap,
     userPresets: settings.userPresets,
     activeUserPresetId: preset.id,
-    tipsDismissed: settings.tipsDismissed,
     appLockPin: settings.appLockPin,
     appLockEnabled: settings.appLockEnabled,
   };

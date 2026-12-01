@@ -20,7 +20,6 @@ import {
   Text,
   View,
 } from 'react-native';
-import Slider from '@react-native-community/slider';
 import { useEvent } from 'expo';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -236,7 +235,7 @@ function SwipeableRow({
   );
 }
 
-const VIDEO_COLLAPSED = 180;
+const VIDEO_COLLAPSED = 220;
 
 function RecordingPlayer({
   recording,
@@ -246,7 +245,7 @@ function RecordingPlayer({
   onBack: () => void;
 }) {
   const winH = Dimensions.get('window').height;
-  const videoExpanded = Math.max(winH - 140, winH * 0.78);
+  const videoExpanded = Math.max(winH - 24, winH * 0.92);
 
   const [draft, setDraft] = useState<AppRecording>(recording);
   const [fromId, setFromId] = useState('begin');
@@ -255,6 +254,7 @@ function RecordingPlayer({
   const [expanded, setExpanded] = useState(false);
   const [scrubPos, setScrubPos] = useState(0);
   const [scrubbing, setScrubbing] = useState(false);
+  const [durationSec, setDurationSec] = useState(Math.max(1, recording.durationSec || 1));
 
   const uri = draft.localPath.startsWith('file://')
     ? draft.localPath
@@ -262,7 +262,7 @@ function RecordingPlayer({
 
   const player = useVideoPlayer(uri, (p) => {
     p.loop = false;
-    p.timeUpdateEventInterval = 0.2;
+    p.timeUpdateEventInterval = 0.25;
   });
 
   const { isPlaying } = useEvent(player, 'playingChange', {
@@ -276,11 +276,22 @@ function RecordingPlayer({
     bufferedPosition: 0,
   });
 
+  const statusPayload = useEvent(player, 'statusChange', {
+    status: player.status,
+  });
+
+  useEffect(() => {
+    const d = player.duration;
+    if (typeof d === 'number' && Number.isFinite(d) && d > 0) {
+      setDurationSec(Math.max(1, d));
+    }
+  }, [player, statusPayload.status, timePayload.currentTime]);
+
   useEffect(() => {
     if (!scrubbing) {
-      setScrubPos(timePayload.currentTime ?? 0);
+      setScrubPos(timePayload.currentTime ?? player.currentTime ?? 0);
     }
-  }, [timePayload.currentTime, scrubbing]);
+  }, [timePayload.currentTime, scrubbing, player]);
 
   const sorted = useMemo(
     () => normalizeMarkers(draft.markers, draft.durationSec),
@@ -291,7 +302,12 @@ function RecordingPlayer({
   const dragStartH = useRef(VIDEO_COLLAPSED);
   const expandedRef = useRef(false);
   const videoExpandedRef = useRef(videoExpanded);
+  const durationRef = useRef(durationSec);
+  const scrubPosRef = useRef(scrubPos);
+  const trackWidthRef = useRef(1);
   videoExpandedRef.current = videoExpanded;
+  durationRef.current = durationSec;
+  scrubPosRef.current = scrubPos;
 
   const dragPan = useRef(
     PanResponder.create({
@@ -328,6 +344,48 @@ function RecordingPlayer({
           bounciness: 0,
           speed: 22,
         }).start();
+      },
+    }),
+  ).current;
+
+  const scrubPan = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponder: () => true,
+      onPanResponderTerminationRequest: () => false,
+      onPanResponderGrant: (evt) => {
+        setScrubbing(true);
+        const ratio = Math.min(
+          1,
+          Math.max(0, evt.nativeEvent.locationX / Math.max(1, trackWidthRef.current)),
+        );
+        const next = ratio * durationRef.current;
+        scrubPosRef.current = next;
+        setScrubPos(next);
+      },
+      onPanResponderMove: (evt) => {
+        const ratio = Math.min(
+          1,
+          Math.max(0, evt.nativeEvent.locationX / Math.max(1, trackWidthRef.current)),
+        );
+        const next = ratio * durationRef.current;
+        scrubPosRef.current = next;
+        setScrubPos(next);
+      },
+      onPanResponderRelease: (evt) => {
+        const ratio = Math.min(
+          1,
+          Math.max(0, evt.nativeEvent.locationX / Math.max(1, trackWidthRef.current)),
+        );
+        const next = ratio * durationRef.current;
+        player.currentTime = next;
+        scrubPosRef.current = next;
+        setScrubPos(next);
+        setScrubbing(false);
+      },
+      onPanResponderTerminate: () => {
+        player.currentTime = scrubPosRef.current;
+        setScrubbing(false);
       },
     }),
   ).current;
@@ -441,8 +499,9 @@ function RecordingPlayer({
     }
   }
 
-  const duration = Math.max(1, draft.durationSec || player.duration || 1);
+  const duration = Math.max(1, durationSec, draft.durationSec || 0);
   const displayPos = scrubbing ? scrubPos : timePayload.currentTime ?? scrubPos;
+  const progress = Math.min(1, Math.max(0, displayPos / duration));
 
   return (
     <View style={styles.playerRoot}>
@@ -459,58 +518,68 @@ function RecordingPlayer({
       ) : null}
 
       <Animated.View style={[styles.videoWrap, { height: heightAnim }]}>
-        <VideoView
-          style={styles.video}
-          player={player}
-          nativeControls={false}
-          contentFit="contain"
-        />
-        <View style={styles.dragHandle} {...dragPan.panHandlers}>
-          <View style={styles.dragBar} />
-          <Text style={styles.dragHint}>
-            {expanded ? 'Drag up to shrink' : 'Drag down for fullscreen'}
-          </Text>
+        <View style={styles.video} pointerEvents="none">
+          <VideoView
+            style={StyleSheet.absoluteFill}
+            player={player}
+            nativeControls={false}
+            contentFit="contain"
+            fullscreenOptions={{ enable: false }}
+          />
+        </View>
+
+        {expanded ? (
+          <View style={styles.expandTopBar} pointerEvents="box-none">
+            <Pressable onPress={onBack} hitSlop={12}>
+              <Text style={styles.link}>‹ Back</Text>
+            </Pressable>
+          </View>
+        ) : null}
+
+        <View style={styles.playerChrome}>
+          <View style={styles.dragHandle} {...dragPan.panHandlers}>
+            <View style={styles.dragBar} />
+            <Text style={styles.dragHint}>
+              {expanded ? 'Drag up to shrink' : 'Drag down for fullscreen'}
+            </Text>
+          </View>
+
+          <View style={styles.scrubRow}>
+            <Text style={styles.scrubTime}>{formatTimer(Math.floor(displayPos))}</Text>
+            <View
+              style={styles.scrubTrackHit}
+              onLayout={(e) => {
+                trackWidthRef.current = Math.max(1, e.nativeEvent.layout.width);
+              }}
+              {...scrubPan.panHandlers}
+            >
+              <View style={styles.scrubTrack}>
+                <View style={[styles.scrubFill, { width: `${progress * 100}%` }]} />
+                <View style={[styles.scrubThumb, { left: `${progress * 100}%` }]} />
+              </View>
+            </View>
+            <Text style={styles.scrubTime}>{formatTimer(Math.floor(duration))}</Text>
+          </View>
+
+          <View style={styles.transport}>
+            <Pressable
+              style={styles.btn}
+              onPress={() => {
+                if (isPlaying) {
+                  player.pause();
+                } else {
+                  player.play();
+                }
+              }}
+            >
+              <Text style={styles.btnLabel}>{isPlaying ? 'Pause' : 'Play'}</Text>
+            </Pressable>
+            <Pressable style={styles.btn} onPress={addMarker}>
+              <Text style={styles.btnLabel}>Add marker</Text>
+            </Pressable>
+          </View>
         </View>
       </Animated.View>
-
-      <View style={styles.scrubRow}>
-        <Text style={styles.scrubTime}>{formatTimer(Math.floor(displayPos))}</Text>
-        <Slider
-          style={styles.scrubSlider}
-          minimumValue={0}
-          maximumValue={duration}
-          value={Math.min(duration, Math.max(0, displayPos))}
-          minimumTrackTintColor="#fafafa"
-          maximumTrackTintColor="#3f3f46"
-          thumbTintColor="#fafafa"
-          onSlidingStart={() => setScrubbing(true)}
-          onValueChange={(value) => setScrubPos(value)}
-          onSlidingComplete={(value) => {
-            player.currentTime = value;
-            setScrubPos(value);
-            setScrubbing(false);
-          }}
-        />
-        <Text style={styles.scrubTime}>{formatTimer(Math.floor(duration))}</Text>
-      </View>
-
-      <View style={[styles.transport, expanded && styles.transportExpanded]}>
-        <Pressable
-          style={styles.btn}
-          onPress={() => {
-            if (isPlaying) {
-              player.pause();
-            } else {
-              player.play();
-            }
-          }}
-        >
-          <Text style={styles.btnLabel}>{isPlaying ? 'Pause' : 'Play'}</Text>
-        </Pressable>
-        <Pressable style={styles.btn} onPress={addMarker}>
-          <Text style={styles.btnLabel}>Add marker</Text>
-        </Pressable>
-      </View>
 
       {!expanded ? (
         <ScrollView style={styles.editor} contentContainerStyle={{ paddingBottom: 16, gap: 6 }}>
@@ -633,28 +702,44 @@ const styles = StyleSheet.create({
     width: '100%',
     backgroundColor: '#000',
     overflow: 'hidden',
+    position: 'relative',
   },
-  video: { width: '100%', height: '100%' },
-  dragHandle: {
+  video: {
+    ...StyleSheet.absoluteFill,
+  },
+  expandTopBar: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    zIndex: 4,
+    paddingHorizontal: 14,
+    paddingTop: 10,
+  },
+  playerChrome: {
     position: 'absolute',
     left: 0,
     right: 0,
     bottom: 0,
-    paddingTop: 22,
+    zIndex: 5,
     paddingBottom: 10,
+    backgroundColor: 'rgba(10,10,10,0.72)',
+  },
+  dragHandle: {
     alignItems: 'center',
-    justifyContent: 'flex-end',
-    backgroundColor: 'rgba(0,0,0,0.25)',
+    justifyContent: 'center',
+    paddingTop: 10,
+    paddingBottom: 4,
   },
   dragBar: {
-    width: 36,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: 'rgba(255,255,255,0.45)',
-    marginBottom: 6,
+    width: 40,
+    height: 5,
+    borderRadius: 3,
+    backgroundColor: 'rgba(255,255,255,0.55)',
+    marginBottom: 4,
   },
   dragHint: {
-    color: 'rgba(255,255,255,0.45)',
+    color: 'rgba(255,255,255,0.5)',
     fontSize: 10,
   },
   scrubRow: {
@@ -662,14 +747,40 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
     paddingHorizontal: 12,
-    paddingTop: 6,
+    paddingTop: 4,
+    paddingBottom: 2,
   },
-  scrubSlider: {
+  scrubTrackHit: {
     flex: 1,
     height: 36,
+    justifyContent: 'center',
+  },
+  scrubTrack: {
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: '#3f3f46',
+    overflow: 'visible',
+    position: 'relative',
+  },
+  scrubFill: {
+    position: 'absolute',
+    left: 0,
+    top: 0,
+    bottom: 0,
+    backgroundColor: '#fafafa',
+    borderRadius: 2,
+  },
+  scrubThumb: {
+    position: 'absolute',
+    top: -6,
+    marginLeft: -8,
+    width: 16,
+    height: 16,
+    borderRadius: 8,
+    backgroundColor: '#fafafa',
   },
   scrubTime: {
-    color: '#a1a1aa',
+    color: '#e4e4e7',
     fontSize: 11,
     fontWeight: '600',
     minWidth: 36,
@@ -679,11 +790,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 8,
     paddingHorizontal: 12,
-    paddingVertical: 6,
-  },
-  transportExpanded: {
-    paddingBottom: 18,
-    backgroundColor: 'rgba(10,10,10,0.92)',
+    paddingTop: 4,
+    paddingBottom: 4,
   },
   editor: { flex: 1, paddingHorizontal: 12 },
   btn: {

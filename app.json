@@ -17,8 +17,7 @@
         "NSMicrophoneUsageDescription": "BlacRec records the play's sound with the video.",
         "ITSAppUsesNonExemptEncryption": false,
         "UIBackgroundModes": [
-          "audio",
-          "processing"
+          "audio"
         ],
         "CFBundleURLTypes": [
           {
