@@ -20,6 +20,7 @@ import {
   Text,
   View,
 } from 'react-native';
+import Slider from '@react-native-community/slider';
 import { useEvent } from 'expo';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -235,6 +236,8 @@ function SwipeableRow({
   );
 }
 
+const VIDEO_COLLAPSED = 180;
+
 function RecordingPlayer({
   recording,
   onBack,
@@ -242,11 +245,16 @@ function RecordingPlayer({
   recording: AppRecording;
   onBack: () => void;
 }) {
+  const winH = Dimensions.get('window').height;
+  const videoExpanded = Math.max(winH - 140, winH * 0.78);
+
   const [draft, setDraft] = useState<AppRecording>(recording);
   const [fromId, setFromId] = useState('begin');
   const [toId, setToId] = useState('end');
   const [busy, setBusy] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  const [scrubPos, setScrubPos] = useState(0);
+  const [scrubbing, setScrubbing] = useState(false);
 
   const uri = draft.localPath.startsWith('file://')
     ? draft.localPath
@@ -254,29 +262,72 @@ function RecordingPlayer({
 
   const player = useVideoPlayer(uri, (p) => {
     p.loop = false;
+    p.timeUpdateEventInterval = 0.2;
   });
 
   const { isPlaying } = useEvent(player, 'playingChange', {
     isPlaying: player.playing,
   });
 
+  const timePayload = useEvent(player, 'timeUpdate', {
+    currentTime: player.currentTime,
+    currentLiveTimestamp: null,
+    currentOffsetFromLive: null,
+    bufferedPosition: 0,
+  });
+
+  useEffect(() => {
+    if (!scrubbing) {
+      setScrubPos(timePayload.currentTime ?? 0);
+    }
+  }, [timePayload.currentTime, scrubbing]);
+
   const sorted = useMemo(
     () => normalizeMarkers(draft.markers, draft.durationSec),
     [draft.markers, draft.durationSec],
   );
 
-  // Dedicated handle — VideoView steals pans if handlers sit on the same view.
+  const heightAnim = useRef(new Animated.Value(VIDEO_COLLAPSED)).current;
+  const dragStartH = useRef(VIDEO_COLLAPSED);
+  const expandedRef = useRef(false);
+  const videoExpandedRef = useRef(videoExpanded);
+  videoExpandedRef.current = videoExpanded;
+
   const dragPan = useRef(
     PanResponder.create({
       onStartShouldSetPanResponder: () => true,
-      onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dy) > 4,
+      onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dy) > 2,
       onPanResponderTerminationRequest: () => false,
+      onPanResponderGrant: () => {
+        heightAnim.stopAnimation((value) => {
+          dragStartH.current = value;
+        });
+      },
+      onPanResponderMove: (_, g) => {
+        const max = videoExpandedRef.current;
+        const next = Math.min(max, Math.max(VIDEO_COLLAPSED, dragStartH.current + g.dy));
+        heightAnim.setValue(next);
+      },
       onPanResponderRelease: (_, g) => {
-        if (g.dy > 36 || g.vy > 0.4) {
-          setExpanded(true);
-        } else if (g.dy < -36 || g.vy < -0.4) {
-          setExpanded(false);
+        const max = videoExpandedRef.current;
+        const current = Math.min(max, Math.max(VIDEO_COLLAPSED, dragStartH.current + g.dy));
+        const mid = (VIDEO_COLLAPSED + max) / 2;
+        let nextExpanded = expandedRef.current;
+        if (g.vy > 0.45) {
+          nextExpanded = true;
+        } else if (g.vy < -0.45) {
+          nextExpanded = false;
+        } else {
+          nextExpanded = current > mid;
         }
+        expandedRef.current = nextExpanded;
+        setExpanded(nextExpanded);
+        Animated.spring(heightAnim, {
+          toValue: nextExpanded ? max : VIDEO_COLLAPSED,
+          useNativeDriver: false,
+          bounciness: 0,
+          speed: 22,
+        }).start();
       },
     }),
   ).current;
@@ -390,7 +441,8 @@ function RecordingPlayer({
     }
   }
 
-  const winH = Dimensions.get('window').height;
+  const duration = Math.max(1, draft.durationSec || player.duration || 1);
+  const displayPos = scrubbing ? scrubPos : timePayload.currentTime ?? scrubPos;
 
   return (
     <View style={styles.playerRoot}>
@@ -406,12 +458,7 @@ function RecordingPlayer({
         </View>
       ) : null}
 
-      <View
-        style={[
-          styles.videoWrap,
-          expanded && { flex: 1, height: undefined, maxHeight: winH },
-        ]}
-      >
+      <Animated.View style={[styles.videoWrap, { height: heightAnim }]}>
         <VideoView
           style={styles.video}
           player={player}
@@ -424,6 +471,27 @@ function RecordingPlayer({
             {expanded ? 'Drag up to shrink' : 'Drag down for fullscreen'}
           </Text>
         </View>
+      </Animated.View>
+
+      <View style={styles.scrubRow}>
+        <Text style={styles.scrubTime}>{formatTimer(Math.floor(displayPos))}</Text>
+        <Slider
+          style={styles.scrubSlider}
+          minimumValue={0}
+          maximumValue={duration}
+          value={Math.min(duration, Math.max(0, displayPos))}
+          minimumTrackTintColor="#fafafa"
+          maximumTrackTintColor="#3f3f46"
+          thumbTintColor="#fafafa"
+          onSlidingStart={() => setScrubbing(true)}
+          onValueChange={(value) => setScrubPos(value)}
+          onSlidingComplete={(value) => {
+            player.currentTime = value;
+            setScrubPos(value);
+            setScrubbing(false);
+          }}
+        />
+        <Text style={styles.scrubTime}>{formatTimer(Math.floor(duration))}</Text>
       </View>
 
       <View style={[styles.transport, expanded && styles.transportExpanded]}>
@@ -563,8 +631,8 @@ const styles = StyleSheet.create({
   playerRoot: { flex: 1 },
   videoWrap: {
     width: '100%',
-    height: 180,
     backgroundColor: '#000',
+    overflow: 'hidden',
   },
   video: { width: '100%', height: '100%' },
   dragHandle: {
@@ -572,7 +640,7 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    paddingTop: 18,
+    paddingTop: 22,
     paddingBottom: 10,
     alignItems: 'center',
     justifyContent: 'flex-end',
@@ -588,6 +656,24 @@ const styles = StyleSheet.create({
   dragHint: {
     color: 'rgba(255,255,255,0.45)',
     fontSize: 10,
+  },
+  scrubRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingTop: 6,
+  },
+  scrubSlider: {
+    flex: 1,
+    height: 36,
+  },
+  scrubTime: {
+    color: '#a1a1aa',
+    fontSize: 11,
+    fontWeight: '600',
+    minWidth: 36,
+    fontVariant: ['tabular-nums'],
   },
   transport: {
     flexDirection: 'row',

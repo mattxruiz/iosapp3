@@ -7,11 +7,11 @@
   <style>
     :root {
       --bg: #0a0a0b;
-      --panel: #18181b;
       --chip: #2a2a2e;
       --chip-on: #e4e4e7;
       --text: #fafafa;
       --muted: #a1a1aa;
+      --dim: #71717a;
       --border: rgba(255,255,255,0.12);
     }
     * { box-sizing: border-box; }
@@ -19,12 +19,34 @@
       margin: 0;
       min-height: 100vh;
       display: flex;
-      align-items: flex-start;
-      justify-content: center;
+      flex-direction: column;
+      align-items: center;
+      gap: 16px;
       padding: 24px 12px 48px;
       background: #1c1917;
       font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
       color: var(--text);
+    }
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      justify-content: center;
+    }
+    .toolbar button {
+      background: #27272a;
+      color: #e4e4e7;
+      border: 1px solid #3f3f46;
+      border-radius: 10px;
+      padding: 8px 14px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .toolbar button.active {
+      background: #fafafa;
+      color: #0a0a0a;
+      border-color: #fafafa;
     }
     .phone {
       width: 390px;
@@ -39,16 +61,6 @@
       box-shadow: 0 24px 80px rgba(0,0,0,0.55);
       position: relative;
     }
-    .notch {
-      height: 28px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      color: var(--muted);
-      font-size: 11px;
-      letter-spacing: 0.02em;
-      flex-shrink: 0;
-    }
     .pill {
       width: 96px;
       height: 28px;
@@ -58,19 +70,39 @@
       top: 10px;
       left: 50%;
       transform: translateX(-50%);
-      z-index: 2;
+      z-index: 5;
     }
     .screen {
       flex: 1;
       overflow-y: auto;
-      padding: 36px 0 20px;
+      padding: 40px 0 20px;
       scrollbar-width: thin;
     }
     .top {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding: 4px 14px 4px;
+      padding: 4px 14px 8px;
+    }
+    .avatar-wrap {
+      position: relative;
+      width: 40px;
+      height: 40px;
+      display: grid;
+      place-items: center;
+    }
+    .avatar-glow {
+      position: absolute;
+      inset: 0;
+      border-radius: 22px;
+      border: 1.5px solid rgba(250,250,250,0.4);
+      opacity: 0.28;
+      animation: glowPulse 2.2s ease-in-out infinite;
+    }
+    .avatar-glow.off { display: none; }
+    @keyframes glowPulse {
+      0%, 100% { opacity: 0.16; }
+      50% { opacity: 0.4; }
     }
     .avatar {
       width: 32px;
@@ -82,60 +114,22 @@
       font-size: 13px;
       font-weight: 700;
     }
-    .rec {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      background: rgba(28,28,30,0.85);
-      border: 1px solid rgba(255,255,255,0.16);
-      border-radius: 14px;
-      padding: 7px 10px;
-      font-size: 13px;
-      font-weight: 600;
-      color: #e4e4e7;
-      position: relative;
-    }
-    .rec::before {
-      content: "";
-      position: absolute;
-      inset: -3px;
-      border-radius: 16px;
-      border: 2.5px solid #22c55e;
-      pointer-events: none;
-    }
-    .dot {
-      width: 8px;
-      height: 8px;
-      border-radius: 4px;
-      background: #a1a1aa;
-    }
-    .eye {
-      background: rgba(28,28,30,0.85);
-      border-radius: 14px;
-      padding: 7px 12px;
-      font-size: 13px;
-      font-weight: 600;
-      color: #e4e4e7;
-    }
-    .quota {
-      color: var(--muted);
-      font-size: 12px;
-      padding: 0 16px 8px;
-    }
+    .top-spacer { width: 40px; }
     .preview {
       width: 72%;
       max-height: 240px;
       aspect-ratio: 3 / 4;
-      margin: 0 auto 10px;
+      margin: 4px auto 12px;
       border-radius: 16px;
       overflow: hidden;
       border: 1px solid var(--border);
-      background:
-        linear-gradient(160deg, #1f2937 0%, #111827 40%, #0a0a0b 100%);
+      background: linear-gradient(160deg, #1f2937 0%, #111827 40%, #0a0a0b 100%);
       position: relative;
     }
-    .preview::after {
-      content: "Camera preview";
+    .preview.cover-black { background: #000; }
+    .preview.cover-black::after { content: none; }
+    .preview-cam::after {
+      content: "Camera";
       position: absolute;
       inset: 0;
       display: grid;
@@ -143,320 +137,376 @@
       color: #71717a;
       font-size: 13px;
     }
+    .hide-pill {
+      position: absolute;
+      inset: 0;
+      display: grid;
+      place-items: center;
+      z-index: 2;
+    }
+    .hide-pill span {
+      background: rgba(10,10,12,0.72);
+      border: 1px solid rgba(255,255,255,0.28);
+      border-radius: 14px;
+      padding: 8px 14px;
+      font-size: 13px;
+      font-weight: 700;
+    }
     .panel {
       padding: 0 14px 28px;
       display: flex;
       flex-direction: column;
       gap: 8px;
     }
-    .tip {
-      background: var(--panel);
+    .label {
+      color: #fff;
+      font-size: 13px;
+      font-weight: 600;
+      margin-top: 6px;
+    }
+    .note {
+      color: var(--muted);
+      font-size: 12px;
+      line-height: 17px;
+    }
+    .btn {
+      background: #2a2a2e;
       border-radius: 12px;
       padding: 12px;
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-    }
-    .tip h3 {
-      margin: 0;
-      font-size: 14px;
-      font-weight: 700;
-    }
-    .note { color: var(--muted); font-size: 12px; line-height: 1.4; margin: 0; }
-    .link { color: #60a5fa; font-weight: 600; font-size: 13px; background: none; border: 0; padding: 0; text-align: left; cursor: pointer; }
-    .label { color: #fff; font-size: 13px; font-weight: 600; margin-top: 4px; }
-    .row { display: flex; gap: 8px; flex-wrap: wrap; }
-    .chip {
-      flex: 1;
-      min-width: 48px;
-      min-height: 38px;
-      border-radius: 10px;
-      background: var(--chip);
-      border: 0;
-      color: #f4f4f5;
-      font-size: 12px;
-      font-weight: 600;
-      cursor: pointer;
-    }
-    .chip.on { background: var(--chip-on); color: #111; }
-    .btn {
-      min-height: 44px;
-      border-radius: 12px;
-      background: var(--chip);
-      border: 0;
-      color: #fff;
-      font-size: 14px;
-      font-weight: 600;
-      cursor: pointer;
-      width: 100%;
-    }
-    .input {
-      border-radius: 10px;
-      background: #1c1c1e;
-      border: 0;
-      color: #fff;
-      padding: 10px 12px;
-      font-size: 15px;
-      width: 100%;
       text-align: center;
+      font-size: 14px;
+      font-weight: 600;
     }
-    .input::placeholder { color: #71717a; }
-    .slider {
-      width: 100%;
-      accent-color: #e4e4e7;
-    }
-    .msg {
-      background: #27272a;
-      border-radius: 10px;
-      padding: 10px;
-      font-size: 13px;
-    }
-    .tabs {
+    .row {
       display: flex;
+      flex-wrap: wrap;
       gap: 8px;
-      padding: 8px 14px 0;
-      position: sticky;
-      top: 0;
-      background: var(--bg);
-      z-index: 3;
     }
-    .tab {
-      flex: 1;
-      border: 0;
+    .chip {
+      background: var(--chip);
       border-radius: 10px;
-      padding: 8px;
+      padding: 8px 12px;
       font-size: 12px;
       font-weight: 600;
-      background: #27272a;
-      color: #a1a1aa;
-      cursor: pointer;
+      color: #f4f4f5;
     }
-    .tab.on { background: #fafafa; color: #0a0a0a; }
-    .view { display: none; }
-    .view.on { display: block; }
-    .sidebar-demo {
+    .chip.on {
+      background: var(--chip-on);
+      color: #111;
+    }
+
+    .overlay {
+      display: none;
       position: absolute;
       inset: 0;
+      z-index: 20;
       background: rgba(0,0,0,0.55);
-      display: none;
-      z-index: 10;
     }
-    .sidebar-demo.open { display: flex; }
+    .overlay.show { display: flex; flex-direction: row; }
+    .overlay .backdrop { flex: 1; }
     .sidebar {
       width: 78%;
       max-width: 300px;
       background: #121214;
-      border-right: 1px solid #27272a;
-      padding: 48px 18px 24px;
+      border-left: 1px solid #27272a;
+      padding: 48px 18px 20px;
       display: flex;
       flex-direction: column;
       gap: 10px;
+      overflow-y: auto;
     }
     .sidebar h2 { margin: 0 0 6px; font-size: 22px; }
-    .quota-big { font-size: 28px; font-weight: 700; }
-    .bar { height: 8px; border-radius: 4px; background: #27272a; overflow: hidden; }
-    .bar > span { display: block; height: 100%; width: 22%; background: #e4e4e7; }
+    .side-card {
+      display: flex;
+      gap: 12px;
+      align-items: center;
+      margin-bottom: 4px;
+    }
+    .side-avatar {
+      width: 48px;
+      height: 48px;
+      border-radius: 24px;
+      background: #3f3f46;
+      display: grid;
+      place-items: center;
+      font-weight: 700;
+      font-size: 18px;
+    }
+    .side-name { font-size: 16px; font-weight: 600; }
+    .side-email { font-size: 13px; color: var(--muted); }
+    .side-label {
+      color: var(--muted);
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.6px;
+      margin-top: 6px;
+    }
+    .side-quota { font-size: 28px; font-weight: 700; }
+    .bar {
+      height: 8px;
+      border-radius: 4px;
+      background: #27272a;
+      overflow: hidden;
+    }
+    .bar > i {
+      display: block;
+      height: 100%;
+      width: 35%;
+      background: #e4e4e7;
+    }
+    .unlock {
+      background: #fafafa;
+      color: #0a0a0a;
+      border-radius: 12px;
+      padding: 12px;
+      text-align: center;
+      font-weight: 700;
+      font-size: 15px;
+    }
+    .unlock small {
+      display: block;
+      color: #52525b;
+      font-size: 11px;
+      font-weight: 500;
+      margin-top: 2px;
+    }
+    .slider-wrap {
+      width: 100%;
+      padding: 4px 0 2px;
+    }
+    .slider-track {
+      position: relative;
+      height: 4px;
+      border-radius: 2px;
+      background: #3f3f46;
+    }
+    .slider-fill {
+      position: absolute;
+      left: 0;
+      top: 0;
+      bottom: 0;
+      width: 33%;
+      border-radius: 2px;
+      background: #e4e4e7;
+    }
+    .slider-thumb {
+      position: absolute;
+      top: 50%;
+      left: 33%;
+      width: 22px;
+      height: 22px;
+      margin-top: -11px;
+      margin-left: -11px;
+      border-radius: 11px;
+      background: #fafafa;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.4);
+    }
     .danger {
       background: #3f1d1d;
       color: #fecaca;
-      min-height: 46px;
-      border: 0;
       border-radius: 10px;
+      padding: 12px;
+      text-align: center;
       font-weight: 700;
-      cursor: pointer;
+      margin-top: 8px;
     }
-    .cover-lock {
-      position: absolute;
-      inset: 0;
-      background: #000 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='40'%3E%3Crect fill='%23111' width='40' height='40'/%3E%3Cpath d='M0 20h40M20 0v40' stroke='%231a1a1a'/%3E%3C/svg%3E");
-      display: none;
-      flex-direction: column;
-      align-items: center;
-      justify-content: flex-end;
-      padding-bottom: 80px;
-      z-index: 5;
-      color: #fff;
+    .support {
+      margin-top: auto;
+      padding: 14px 0 4px;
+      text-align: center;
+      color: #e4e4e7;
+      font-weight: 600;
+      font-size: 14px;
     }
-    .cover-lock.on { display: flex; }
-    .cover-lock .time { font-size: 64px; font-weight: 200; letter-spacing: -2px; }
-    .cover-lock .date { color: #d4d4d8; margin-bottom: auto; margin-top: 100px; font-size: 18px; }
-    .hint { text-align: center; color: #a1a1aa; font-size: 12px; margin: 8px 0 0; }
+    .muted { color: var(--dim); font-size: 13px; }
   </style>
 </head>
 <body>
-  <div class="phone" id="phone">
-    <div class="pill" aria-hidden="true"></div>
-    <div class="notch">9:41</div>
+  <div class="toolbar">
+    <button type="button" class="active" id="btnMain" onclick="showMain()">Main</button>
+    <button type="button" id="btnAccount" onclick="showAccount()">Account sidebar</button>
+    <button type="button" id="btnGlow" onclick="toggleGlow()">Upload glow</button>
+    <button type="button" id="btnCover" onclick="toggleCover()">Camera / Cover hide</button>
+  </div>
 
-    <div class="tabs">
-      <button type="button" class="tab on" data-view="main">Main</button>
-      <button type="button" class="tab" data-view="cover">Cover</button>
-      <button type="button" class="tab" data-view="signin">Sign in</button>
-    </div>
+  <div class="phone">
+    <div class="pill"></div>
 
-    <div class="screen">
-      <!-- MAIN -->
-      <div class="view on" id="view-main">
-        <div class="top">
-          <button type="button" class="avatar" id="openSidebar" title="Account">M</button>
-          <button type="button" class="rec"><span class="dot"></span>Tap to Rec</button>
-          <button type="button" class="eye">Hide</button>
+    <div class="screen" id="mainScreen">
+      <div class="top">
+        <div class="avatar-wrap" onclick="showAccount()" title="Account">
+          <div class="avatar-glow" id="avatarGlow"></div>
+          <div class="avatar">M</div>
         </div>
-        <div class="quota">48m left today · tap avatar for account</div>
-        <div class="preview" role="img" aria-label="Camera preview placeholder"></div>
-
-        <div class="panel">
-          <div class="tip">
-            <h3>Before the show</h3>
-            <p class="note">Opening Control Center should no longer stop the take — recording keeps going under your cover. Guided Access still helps block accidental app switches.</p>
-            <button type="button" class="link">Got it</button>
-          </div>
-
-          <div class="label">Presets</div>
-          <p class="note">No saved presets yet. Save your current setup below.</p>
-          <input class="input" placeholder="New preset name" />
-          <button type="button" class="btn">Save current as preset</button>
-          <button type="button" class="btn">Recordings</button>
-
-          <div class="label">Auto-save to Photos</div>
-          <div class="row">
-            <button type="button" class="chip on">On</button>
-            <button type="button" class="chip">Off</button>
-          </div>
-
-          <p class="note">Vol down starts. While recording: vol down stops; vol up = mark. Triple-tap top-left on cover shows timer/space.</p>
-
-          <div class="label">Cover</div>
-          <div class="row">
-            <button type="button" class="chip">Img</button>
-            <button type="button" class="chip on">Blk</button>
-            <button type="button" class="chip">Txt</button>
-            <button type="button" class="chip">Lock</button>
-            <button type="button" class="chip">Play</button>
-          </div>
-
-          <div class="label">Use phone regularly</div>
-          <div class="row">
-            <button type="button" class="chip">On</button>
-            <button type="button" class="chip on">Off</button>
-          </div>
-          <p class="note">On = leave BlacRec and use other apps; recording keeps going until you stop.</p>
-
-          <div class="label">Orientation</div>
-          <div class="row">
-            <button type="button" class="chip on">Portrait</button>
-            <button type="button" class="chip">Landscape</button>
-            <button type="button" class="chip">Auto</button>
-          </div>
-
-          <div class="label">Auto-split · 20 min</div>
-          <input class="slider" type="range" min="0" max="60" value="20" />
-          <p class="note">0 = off. Splits long takes into chunks at this length.</p>
-
-          <div class="label">Battery saver</div>
-          <div class="row">
-            <button type="button" class="chip on">On</button>
-            <button type="button" class="chip">Off</button>
-          </div>
-
-          <div class="label">Resolution</div>
-          <div class="row">
-            <button type="button" class="chip">720</button>
-            <button type="button" class="chip on">1080</button>
-            <button type="button" class="chip">4K</button>
-          </div>
-
-          <div class="label">FPS</div>
-          <div class="row">
-            <button type="button" class="chip">24</button>
-            <button type="button" class="chip on">30</button>
-            <button type="button" class="chip">60</button>
-          </div>
-
-          <div class="label">Lens</div>
-          <div class="row">
-            <button type="button" class="chip on">Ultra</button>
-            <button type="button" class="chip">Wide</button>
-            <button type="button" class="chip">Front</button>
-          </div>
-
-          <div class="label">Mic</div>
-          <div class="row">
-            <button type="button" class="chip">On</button>
-            <button type="button" class="chip on">Off</button>
-          </div>
-
-          <div class="msg">Ready — vol down or Tap to Rec.</div>
-        </div>
+        <div class="top-spacer"></div>
+        <div class="top-spacer"></div>
       </div>
 
-      <!-- COVER -->
-      <div class="view" id="view-cover" style="position:relative;min-height:700px;">
-        <div class="cover-lock on">
-          <div class="date">Friday, November 20</div>
-          <div class="time">9:41</div>
-          <p class="hint" style="margin-top:auto;margin-bottom:24px;">Swipe up for passcode · vol up = power</p>
-        </div>
+      <div class="preview preview-cam" id="previewBox">
+        <div class="hide-pill"><span id="hideLabel">Hide</span></div>
       </div>
 
-      <!-- SIGN IN -->
-      <div class="view" id="view-signin">
-        <div class="panel" style="padding-top:80px;gap:16px;">
-          <div style="font-size:34px;font-weight:700;letter-spacing:-0.5px;">BlacRec</div>
-          <div style="font-size:20px;font-weight:600;color:#e4e4e7;">Sign in to record</div>
-          <p class="note" style="font-size:15px;line-height:1.45;color:#a1a1aa;">
-            Sign in with Google. Each account gets 1 hour of discreet recording every 24 hours.
-          </p>
-          <button type="button" class="btn" style="background:#fafafa;color:#0a0a0a;font-weight:700;">Continue with Google</button>
+      <div class="panel">
+        <div class="btn">Standby</div>
+        <div class="note">Standby = cover only. Double vol-down start/stop. Single vol-down back to main.</div>
+
+        <div class="label">Presets</div>
+        <div class="note">No saved presets yet. Save your current setup below.</div>
+        <div class="btn" style="opacity:0.7">Save current as preset</div>
+
+        <div class="note">Vol down starts. While recording: vol down stops; vol up = mark.</div>
+
+        <div class="label">Use phone regularly</div>
+        <div class="row">
+          <span class="chip">On</span>
+          <span class="chip on">Off</span>
+        </div>
+
+        <div class="label">Cover</div>
+        <div class="row">
+          <span class="chip on">Black</span>
+          <span class="chip">Img</span>
+          <span class="chip">Txt</span>
+          <span class="chip">Lock</span>
+        </div>
+
+        <div class="label">Orientation</div>
+        <div class="row">
+          <span class="chip on">Portrait</span>
+          <span class="chip">Landscape</span>
+          <span class="chip">Auto</span>
+        </div>
+
+        <div class="label">Resolution</div>
+        <div class="row">
+          <span class="chip">720</span>
+          <span class="chip on">1080</span>
+          <span class="chip">4K</span>
+        </div>
+
+        <div class="label">FPS</div>
+        <div class="row">
+          <span class="chip">24</span>
+          <span class="chip on">30</span>
+          <span class="chip">60</span>
+        </div>
+
+        <div class="label">Lens</div>
+        <div class="row">
+          <span class="chip on">0.5</span>
+          <span class="chip">1x</span>
+          <span class="chip">Front</span>
+        </div>
+
+        <div class="label">Sound</div>
+        <div class="row">
+          <span class="chip on">Off</span>
+          <span class="chip">On</span>
+        </div>
+
+        <div class="label">Flash</div>
+        <div class="row">
+          <span class="chip on">Off</span>
+          <span class="chip">On</span>
         </div>
       </div>
     </div>
 
-    <div class="sidebar-demo" id="sidebar">
+    <div class="overlay" id="accountOverlay">
+      <div class="backdrop" onclick="showMain()"></div>
       <div class="sidebar">
         <h2>Account</h2>
-        <div style="display:flex;gap:12px;align-items:center;">
-          <div class="avatar" style="width:48px;height:48px;border-radius:24px;font-size:18px;">M</div>
+        <div class="side-card">
+          <div class="side-avatar">M</div>
           <div>
-            <div style="font-weight:600;">Matt</div>
-            <div style="color:#a1a1aa;font-size:13px;">you@gmail.com</div>
+            <div class="side-name">Matt Ruiz</div>
+            <div class="side-email">matthewxruiz@gmail.com</div>
           </div>
         </div>
-        <div class="label" style="text-transform:uppercase;letter-spacing:0.6px;font-size:12px;color:#a1a1aa;">Recording time left (24h)</div>
-        <div class="quota-big">48m</div>
-        <div class="bar"><span></span></div>
-        <div style="color:#71717a;font-size:13px;">1320s used of 3600s this window</div>
-        <button type="button" class="btn" style="border:1px solid #3f3f46;background:transparent;">Refresh</button>
-        <button type="button" class="danger">Sign out</button>
-        <button type="button" class="link" id="closeSidebar" style="margin-top:auto;text-align:center;color:#a1a1aa;">Close</button>
+
+        <div class="side-label">Recording limit resets daily</div>
+        <div class="side-quota">19m 30s</div>
+        <div class="bar"><i></i></div>
+        <div class="muted">10m used of 30m this window</div>
+
+        <div class="unlock">Unlock unlimited · $1.99<small>One-time · forever</small></div>
+
+        <div class="btn">Refresh</div>
+        <div class="btn">Recordings</div>
+
+        <div class="side-label">Auto-save to Photos</div>
+        <div class="row">
+          <span class="chip on">On</span>
+          <span class="chip">Off</span>
+        </div>
+
+        <div class="side-label">Auto-split · 20 min</div>
+        <div class="slider-wrap" aria-label="Auto-split slider">
+          <div class="slider-track">
+            <div class="slider-fill"></div>
+            <div class="slider-thumb"></div>
+          </div>
+        </div>
+        <div class="muted">0 = off. Splits long takes into chunks.</div>
+
+        <div class="side-label">Battery saver</div>
+        <div class="row">
+          <span class="chip on">On</span>
+          <span class="chip">Off</span>
+        </div>
+
+        <div class="side-label">App lock</div>
+        <div class="row">
+          <span class="chip on">Off</span>
+          <span class="chip">On</span>
+        </div>
+
+        <div class="danger">Sign out</div>
+        <div class="support">✉ Contact support</div>
       </div>
-      <div style="flex:1;" id="sidebarBackdrop"></div>
     </div>
   </div>
 
   <script>
-    document.querySelectorAll('.tab').forEach((tab) => {
-      tab.addEventListener('click', () => {
-        document.querySelectorAll('.tab').forEach((t) => t.classList.remove('on'));
-        document.querySelectorAll('.view').forEach((v) => v.classList.remove('on'));
-        tab.classList.add('on');
-        document.getElementById('view-' + tab.dataset.view).classList.add('on');
-      });
-    });
+    const glow = document.getElementById('avatarGlow');
+    const preview = document.getElementById('previewBox');
+    const hideLabel = document.getElementById('hideLabel');
+    const overlay = document.getElementById('accountOverlay');
+    let coverHidden = false;
 
-    document.querySelectorAll('.row').forEach((row) => {
-      row.querySelectorAll('.chip').forEach((chip) => {
-        chip.addEventListener('click', () => {
-          row.querySelectorAll('.chip').forEach((c) => c.classList.remove('on'));
-          chip.classList.add('on');
-        });
-      });
-    });
+    function setActive(id) {
+      document.querySelectorAll('.toolbar button').forEach((b) => b.classList.remove('active'));
+      document.getElementById(id).classList.add('active');
+    }
 
-    const sidebar = document.getElementById('sidebar');
-    document.getElementById('openSidebar').addEventListener('click', () => sidebar.classList.add('open'));
-    document.getElementById('closeSidebar').addEventListener('click', () => sidebar.classList.remove('open'));
-    document.getElementById('sidebarBackdrop').addEventListener('click', () => sidebar.classList.remove('open'));
+    function showMain() {
+      overlay.classList.remove('show');
+      setActive('btnMain');
+    }
+
+    function showAccount() {
+      overlay.classList.add('show');
+      setActive('btnAccount');
+    }
+
+    function toggleGlow() {
+      glow.classList.toggle('off');
+      document.getElementById('btnGlow').classList.toggle('active');
+    }
+
+    function toggleCover() {
+      coverHidden = !coverHidden;
+      if (coverHidden) {
+        preview.classList.remove('preview-cam');
+        preview.classList.add('cover-black');
+        hideLabel.textContent = 'Show';
+      } else {
+        preview.classList.add('preview-cam');
+        preview.classList.remove('cover-black');
+        hideLabel.textContent = 'Hide';
+      }
+      document.getElementById('btnCover').classList.toggle('active', coverHidden);
+    }
   </script>
 </body>
 </html>

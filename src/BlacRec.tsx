@@ -6,7 +6,6 @@ import {
   Dimensions,
   Image,
   Linking,
-  PanResponder,
   Platform,
   Pressable,
   ScrollView,
@@ -15,7 +14,6 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import Slider from '@react-native-community/slider';
 import * as Battery from 'expo-battery';
 import { createAssetAsync, requestPermissionsAsync } from 'expo-media-library/legacy';
 import * as Brightness from 'expo-brightness';
@@ -25,12 +23,6 @@ import { setAudioModeAsync } from 'expo-audio';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import * as ScreenOrientation from 'expo-screen-orientation';
 import { StatusBar } from 'expo-status-bar';
-import {
-  PinchGestureHandler,
-  State as GestureState,
-  type PinchGestureHandlerGestureEvent,
-  type PinchGestureHandlerStateChangeEvent,
-} from 'react-native-gesture-handler';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { VolumeManager } from 'react-native-volume-manager';
 import {
@@ -183,13 +175,9 @@ export default function BlacRec() {
   const [presetNameDraft, setPresetNameDraft] = useState('');
   const [renameDraft, setRenameDraft] = useState('');
   const [previewSlot, setPreviewSlot] = useState({ x: 0, y: 0, w: 0, h: 0 });
-  const [previewExpanded, setPreviewExpanded] = useState(false);
-  const [liveZoom, setLiveZoom] = useState<number | null>(null);
-
   const phaseRef = useRef<Phase>('idle');
   const previewSlotRef = useRef<ElementRef<typeof View>>(null);
   const keepStandbyRef = useRef(false);
-  const pinchBaseZoomRef = useRef(1);
   const exitStandbyRef = useRef<() => Promise<void>>(async () => {});
   const armStandbyVolumeRef = useRef<() => Promise<void>>(async () => {});
   const settingsRef = useRef(settings);
@@ -247,9 +235,6 @@ export default function BlacRec() {
     if (!device) {
       return undefined;
     }
-    if (liveZoom != null) {
-      return liveZoom;
-    }
     if (settings.cameraZoom != null) {
       return Math.min(device.maxZoom, Math.max(device.minZoom, settings.cameraZoom));
     }
@@ -277,55 +262,6 @@ export default function BlacRec() {
   const activeText =
     settings.textPresets.find((item) => item.id === settings.activeTextPresetId) ?? null;
   const canRecord = coverReady(settings);
-  const win = Dimensions.get('window');
-
-  const expandPan = useRef(
-    PanResponder.create({
-      onStartShouldSetPanResponder: () => false,
-      onMoveShouldSetPanResponder: (_, g) =>
-        Math.abs(g.dy) > 10 && Math.abs(g.dy) > Math.abs(g.dx) * 1.1,
-      onMoveShouldSetPanResponderCapture: (_, g) =>
-        Math.abs(g.dy) > 14 && Math.abs(g.dy) > Math.abs(g.dx) * 1.2,
-      onPanResponderTerminationRequest: () => false,
-      onPanResponderRelease: (_, g) => {
-        if (g.dy > 40) {
-          setPreviewExpanded(true);
-        } else if (g.dy < -40) {
-          setPreviewExpanded(false);
-          setLiveZoom(null);
-        }
-      },
-    }),
-  ).current;
-
-  function onPinchGesture(event: PinchGestureHandlerGestureEvent) {
-    if (!device) {
-      return;
-    }
-    const next = Math.min(
-      device.maxZoom,
-      Math.max(device.minZoom, pinchBaseZoomRef.current * event.nativeEvent.scale),
-    );
-    setLiveZoom(next);
-  }
-
-  function onPinchStateChange(event: PinchGestureHandlerStateChangeEvent) {
-    if (event.nativeEvent.oldState === GestureState.ACTIVE && device) {
-      const next = Math.min(
-        device.maxZoom,
-        Math.max(
-          device.minZoom,
-          liveZoom ?? settings.cameraZoom ?? lensZoom ?? device.minZoom,
-        ),
-      );
-      pinchBaseZoomRef.current = next;
-      setLiveZoom(null);
-      setSettings((current) => ({ ...current, cameraZoom: next }));
-    } else if (event.nativeEvent.state === GestureState.BEGAN) {
-      pinchBaseZoomRef.current =
-        liveZoom ?? settings.cameraZoom ?? lensZoom ?? device?.minZoom ?? 1;
-    }
-  }
   canRecordRef.current = canRecord;
   const needsAppLock =
     settingsReady && settings.appLockEnabled && settings.appLockPin.length >= 4 && !appUnlocked;
@@ -717,7 +653,6 @@ export default function BlacRec() {
       return;
     }
     keepStandbyRef.current = true;
-    setPreviewExpanded(false);
     setPhase('standby');
     try {
       await activateKeepAwakeAsync();
@@ -1187,22 +1122,18 @@ export default function BlacRec() {
       {device ? (
         <View
           style={
-            covering ||
-            (!settings.showPreview && !previewExpanded) ||
-            (!previewExpanded && previewSlot.w < 8)
+            covering || !settings.showPreview || previewSlot.w < 8
               ? styles.hiddenCameraHost
-              : previewExpanded && settings.showPreview
-                ? styles.previewFullscreenCamera
-                : {
-                    position: 'absolute',
-                    left: previewSlot.x,
-                    top: previewSlot.y,
-                    width: previewSlot.w,
-                    height: previewSlot.h,
-                    borderRadius: 16,
-                    overflow: 'hidden',
-                    zIndex: 1,
-                  }
+              : {
+                  position: 'absolute',
+                  left: previewSlot.x,
+                  top: previewSlot.y,
+                  width: previewSlot.w,
+                  height: previewSlot.h,
+                  borderRadius: 16,
+                  overflow: 'hidden',
+                  zIndex: 1,
+                }
           }
           pointerEvents="none"
         >
@@ -1211,11 +1142,7 @@ export default function BlacRec() {
             device={device}
             isActive={
               cameraPermission.hasPermission &&
-              (covering ||
-                appActive ||
-                phase !== 'idle' ||
-                settings.showPreview ||
-                previewExpanded)
+              (covering || appActive || phase !== 'idle' || settings.showPreview)
             }
             outputs={[videoOutput]}
             constraints={constraints}
@@ -1234,12 +1161,18 @@ export default function BlacRec() {
         </View>
       ) : null}
 
-      <AccountSidebar open={accountOpen} onClose={() => setAccountOpen(false)} />
+      <AccountSidebar
+        open={accountOpen}
+        onClose={() => setAccountOpen(false)}
+        settings={settings}
+        onChangeSettings={setSettings}
+        onOpenRecordings={() => setRecordingsOpen(true)}
+      />
 
       {!covering ? (
         <SafeAreaView style={styles.idleLayer} pointerEvents="box-none">
           <View style={styles.topBar}>
-            <Pressable style={styles.accountHit} onPress={() => setAccountOpen(true)}>
+            <RecUploadRing status={driveRing.status} onPress={() => setAccountOpen(true)}>
               {user?.photoURL ? (
                 <Image source={{ uri: user.photoURL }} style={styles.accountAvatar} />
               ) : (
@@ -1249,67 +1182,35 @@ export default function BlacRec() {
                   </Text>
                 </View>
               )}
-            </Pressable>
-            <RecUploadRing
-              status={driveRing.status}
-              progress={driveRing.progress}
-              disabled={!canRecord || !cameraReady}
-              label={cameraReady ? 'Tap to Rec' : '…'}
-              onPress={() => void startRef.current()}
-            />
+            </RecUploadRing>
+            <View style={styles.topBarSpacer} />
             <View style={styles.topBarSpacer} />
           </View>
-          {!previewExpanded ? (
-            <View
-              ref={previewSlotRef}
-              style={styles.previewWindowSpacer}
-              onLayout={() => {
-                previewSlotRef.current?.measureInWindow((x, y, w, h) => {
-                  setPreviewSlot({ x, y, w, h });
-                });
-              }}
-              {...expandPan.panHandlers}
-            >
-              {!settings.showPreview ? (
-                <CoverLookPreview
-                  usePhoneRegularly={settings.usePhoneRegularly}
-                  coverPreset={settings.coverPreset}
-                  coverUri={playlistUri}
-                  fit={settings.fit}
-                  activeText={activeText}
-                  lockWallpaperUri={settings.lockWallpaperUri}
-                  homeShotUri={settings.homeShotUri}
-                />
-              ) : (
-                <View style={styles.previewWindowFrame} />
-              )}
-              <View style={styles.previewDragCue} pointerEvents="none">
-                <View style={styles.previewDragBar} />
-                <Text style={styles.previewDragHint}>Drag down for fullscreen</Text>
-              </View>
-            </View>
-          ) : (
-            <View style={[styles.previewWindowSpacer, { opacity: 0 }]} pointerEvents="none" />
-          )}
+          <View
+            ref={previewSlotRef}
+            style={styles.previewWindowSpacer}
+            onLayout={() => {
+              previewSlotRef.current?.measureInWindow((x, y, w, h) => {
+                setPreviewSlot({ x, y, w, h });
+              });
+            }}
+          >
+            {!settings.showPreview ? (
+              <CoverLookPreview
+                usePhoneRegularly={settings.usePhoneRegularly}
+                coverPreset={settings.coverPreset}
+                coverUri={playlistUri}
+                fit={settings.fit}
+                activeText={activeText}
+                lockWallpaperUri={settings.lockWallpaperUri}
+                homeShotUri={settings.homeShotUri}
+              />
+            ) : (
+              <View style={styles.previewWindowFrame} />
+            )}
+          </View>
 
-          {!previewExpanded ? (
           <ScrollView style={styles.panel} contentContainerStyle={styles.panelContent} bounces={false}>
-            {!settings.tipsDismissed ? (
-              <View style={styles.tipBox}>
-                <Text style={styles.tipTitle}>Before the show</Text>
-                <Text style={styles.note}>
-                  Opening Control Center should no longer stop the take — recording keeps going under
-                  your cover. Guided Access (Settings → Accessibility) still helps block accidental
-                  app switches during a long play.
-                </Text>
-                <Pressable
-                  onPress={() => setSettings((current) => ({ ...current, tipsDismissed: true }))}
-                >
-                  <Text style={styles.tipDismiss}>Got it</Text>
-                </Pressable>
-              </View>
-            ) : null}
-
             {(freeBytes != null && freeBytes < LOW_STORAGE_BYTES) ||
             (batteryLevel != null && batteryLevel < 0.2) ||
             lowPower ? (
@@ -1325,9 +1226,6 @@ export default function BlacRec() {
               </Text>
             ) : null}
 
-            <Pressable style={styles.secondaryButton} onPress={() => setRecordingsOpen(true)}>
-              <Text style={styles.secondaryLabel}>Recordings</Text>
-            </Pressable>
             <Pressable
               style={styles.secondaryButton}
               onPress={() => void enterStandby()}
@@ -1410,18 +1308,6 @@ export default function BlacRec() {
               </>
             ) : null}
 
-            <Text style={styles.label}>Auto-save to Photos</Text>
-            <OptionRow
-              options={[
-                { id: 'on', label: 'On' },
-                { id: 'off', label: 'Off' },
-              ]}
-              selected={settings.autoSaveToPhotos ? 'on' : 'off'}
-              onSelect={(value) =>
-                setSettings((current) => ({ ...current, autoSaveToPhotos: value === 'on' }))
-              }
-            />
-
             <Text style={styles.note}>
               Vol down starts. While recording: vol down stops
               {settings.coverPreset === 'lock'
@@ -1446,12 +1332,6 @@ export default function BlacRec() {
                 }))
               }
             />
-            <Text style={styles.note}>
-              On = no cover; recording keeps going when you leave the app. Android jumps Home after
-              start. On iPhone, swipe Home yourself (auto-suspend kills the take). Keep Sound On and
-              leave BlacRec in Recents.
-            </Text>
-
             {!settings.usePhoneRegularly ? (
               <>
             <Text style={styles.label}>Cover</Text>
@@ -1596,39 +1476,6 @@ export default function BlacRec() {
               }
             />
 
-            <Text style={styles.label}>
-              Auto-split · {settings.splitMinutes <= 0 ? 'Off' : `${settings.splitMinutes} min`}
-            </Text>
-            <Slider
-              style={{ width: '100%', height: 36 }}
-              minimumValue={0}
-              maximumValue={60}
-              step={1}
-              value={settings.splitMinutes}
-              minimumTrackTintColor="#e4e4e7"
-              maximumTrackTintColor="#3f3f46"
-              thumbTintColor="#fafafa"
-              onValueChange={(value) =>
-                setSettings((current) => ({
-                  ...current,
-                  splitMinutes: Math.round(value),
-                }))
-              }
-            />
-            <Text style={styles.note}>0 = off. Splits long takes into chunks at this length.</Text>
-
-            <Text style={styles.label}>Battery saver</Text>
-            <OptionRow
-              options={[
-                { id: 'on', label: 'On' },
-                { id: 'off', label: 'Off' },
-              ]}
-              selected={settings.batterySaver ? 'on' : 'off'}
-              onSelect={(value) =>
-                setSettings((current) => ({ ...current, batterySaver: value === 'on' }))
-              }
-            />
-
             <Text style={styles.label}>Resolution</Text>
             <OptionRow<ResolutionId>
               options={[
@@ -1687,35 +1534,6 @@ export default function BlacRec() {
               fake power, then restores that same brightness.
             </Text>
 
-            <Text style={styles.label}>App lock</Text>
-            <OptionRow
-              options={[
-                { id: 'off', label: 'Off' },
-                { id: 'on', label: 'On' },
-              ]}
-              selected={settings.appLockEnabled ? 'on' : 'off'}
-              onSelect={(value) =>
-                setSettings((current) => ({ ...current, appLockEnabled: value === 'on' }))
-              }
-            />
-            {settings.appLockEnabled ? (
-              <TextInput
-                style={styles.pinInput}
-                value={settings.appLockPin}
-                onChangeText={(appLockPin) =>
-                  setSettings((current) => ({
-                    ...current,
-                    appLockPin: appLockPin.replace(/[^0-9]/g, '').slice(0, 6),
-                  }))
-                }
-                keyboardType="number-pad"
-                secureTextEntry
-                maxLength={6}
-                placeholder="App passcode"
-                placeholderTextColor="#71717a"
-              />
-            ) : null}
-
             {message ? <Text style={styles.message}>{message}</Text> : null}
             {saving ? <ActivityIndicator color="#fff" /> : null}
             {unsavedPath ? (
@@ -1740,7 +1558,6 @@ export default function BlacRec() {
               </Pressable>
             ) : null}
           </ScrollView>
-          ) : null}
         </SafeAreaView>
       ) : (
         <View style={styles.cover}>
@@ -1818,7 +1635,7 @@ export default function BlacRec() {
         </View>
       )}
 
-      {!covering && !previewExpanded ? (
+      {!covering ? (
         <Pressable
           style={[
             styles.previewEyeHit,
@@ -1839,51 +1656,6 @@ export default function BlacRec() {
             <Text style={styles.eyeLabel}>{settings.showPreview ? 'Hide' : 'Show'}</Text>
           </View>
         </Pressable>
-      ) : null}
-
-      {!covering && previewExpanded ? (
-        <View
-          style={[
-            styles.previewExpandedRoot,
-            { width: win.width, height: win.height },
-            !settings.showPreview && { backgroundColor: '#000' },
-          ]}
-        >
-          {!settings.showPreview ? (
-            <CoverLookPreview
-              usePhoneRegularly={settings.usePhoneRegularly}
-              coverPreset={settings.coverPreset}
-              coverUri={playlistUri}
-              fit={settings.fit}
-              activeText={activeText}
-              lockWallpaperUri={settings.lockWallpaperUri}
-              homeShotUri={settings.homeShotUri}
-            />
-          ) : (
-            <PinchGestureHandler
-              onGestureEvent={onPinchGesture}
-              onHandlerStateChange={onPinchStateChange}
-            >
-              <View style={StyleSheet.absoluteFill} collapsable={false} />
-            </PinchGestureHandler>
-          )}
-          <View style={styles.previewExpandedChrome} {...expandPan.panHandlers}>
-            <Pressable
-              style={styles.eyePill}
-              onPress={() =>
-                setSettings((current) => ({ ...current, showPreview: !current.showPreview }))
-              }
-            >
-              <Text style={styles.eyeLabel}>{settings.showPreview ? 'Hide' : 'Show'}</Text>
-            </Pressable>
-            <View style={styles.previewDragBar} />
-            <Text style={styles.previewDragHint}>
-              {settings.showPreview
-                ? 'Pinch to zoom · drag up for tools'
-                : 'Drag up for edit tools'}
-            </Text>
-          </View>
-        </View>
       ) : null}
 
       <RecordingsLibrary visible={recordingsOpen} onClose={() => setRecordingsOpen(false)} />
@@ -2040,9 +1812,6 @@ const styles = StyleSheet.create({
     paddingTop: 4,
     marginBottom: 4,
   },
-  accountHit: {
-    padding: 2,
-  },
   accountAvatar: {
     width: 32,
     height: 32,
@@ -2073,7 +1842,7 @@ const styles = StyleSheet.create({
   recDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: '#a1a1aa' },
   recChipLabel: { color: '#e4e4e7', fontSize: 13, fontWeight: '600' },
   topBarSpacer: {
-    width: 52,
+    width: 40,
   },
   previewEyeHit: {
     position: 'absolute',
@@ -2113,44 +1882,6 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(255,255,255,0.12)',
   },
   previewWindowFrame: { flex: 1 },
-  previewDragCue: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 8,
-    alignItems: 'center',
-  },
-  previewDragBar: {
-    width: 36,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: 'rgba(255,255,255,0.45)',
-    marginBottom: 4,
-  },
-  previewDragHint: {
-    color: 'rgba(255,255,255,0.45)',
-    fontSize: 10,
-  },
-  previewFullscreenCamera: {
-    ...StyleSheet.absoluteFill,
-    zIndex: 40,
-  },
-  previewExpandedRoot: {
-    ...StyleSheet.absoluteFill,
-    backgroundColor: 'transparent',
-    zIndex: 45,
-  },
-  previewExpandedChrome: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
-    paddingBottom: 28,
-    paddingTop: 16,
-    alignItems: 'center',
-    gap: 8,
-    backgroundColor: 'rgba(0,0,0,0.35)',
-  },
   standbyBadge: {
     position: 'absolute',
     top: 54,

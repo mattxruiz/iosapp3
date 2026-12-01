@@ -8,10 +8,13 @@ import {
   Modal,
   PanResponder,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
+import Slider from '@react-native-community/slider';
 import * as Clipboard from 'expo-clipboard';
 import Svg, { Path } from 'react-native-svg';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -21,10 +24,14 @@ import {
   SUPPORT_CONTACT_LINK,
   UNLIMITED_PRICE_LABEL,
 } from '../config';
+import type { Settings } from '../settings';
 
 type Props = {
   open: boolean;
   onClose: () => void;
+  settings: Settings;
+  onChangeSettings: (updater: (current: Settings) => Settings) => void;
+  onOpenRecordings: () => void;
 };
 
 const PANEL_WIDTH = Math.min(340, Dimensions.get('window').width * 0.78);
@@ -48,7 +55,13 @@ function MailIcon({ color = '#e4e4e7' }: { color?: string }) {
   );
 }
 
-export default function AccountSidebar({ open, onClose }: Props) {
+export default function AccountSidebar({
+  open,
+  onClose,
+  settings,
+  onChangeSettings,
+  onOpenRecordings,
+}: Props) {
   const insets = useSafeAreaInsets();
   const {
     user,
@@ -249,9 +262,108 @@ export default function AccountSidebar({ open, onClose }: Props) {
             </Pressable>
           ) : null}
 
+          <ScrollView
+            style={styles.scroll}
+            contentContainerStyle={styles.scrollContent}
+            bounces={false}
+            showsVerticalScrollIndicator={false}
+          >
           <Pressable style={styles.secondary} onPress={() => void onRefresh()}>
             <Text style={styles.secondaryLabel}>Refresh</Text>
           </Pressable>
+
+          <Pressable
+            style={styles.secondary}
+            onPress={() => {
+              onClose();
+              onOpenRecordings();
+            }}
+          >
+            <Text style={styles.secondaryLabel}>Recordings</Text>
+          </Pressable>
+
+          <Text style={styles.label}>Auto-save to Photos</Text>
+          <OptionRow
+            options={[
+              { id: 'on', label: 'On' },
+              { id: 'off', label: 'Off' },
+            ]}
+            selected={settings.autoSaveToPhotos ? 'on' : 'off'}
+            onSelect={(value) =>
+              onChangeSettings((current) => ({
+                ...current,
+                autoSaveToPhotos: value === 'on',
+              }))
+            }
+          />
+
+          <Text style={styles.label}>
+            Auto-split · {settings.splitMinutes <= 0 ? 'Off' : `${settings.splitMinutes} min`}
+          </Text>
+          <Slider
+            style={{ width: '100%', height: 36 }}
+            minimumValue={0}
+            maximumValue={60}
+            step={1}
+            value={settings.splitMinutes}
+            minimumTrackTintColor="#e4e4e7"
+            maximumTrackTintColor="#3f3f46"
+            thumbTintColor="#fafafa"
+            onValueChange={(value) =>
+              onChangeSettings((current) => ({
+                ...current,
+                splitMinutes: Math.round(value),
+              }))
+            }
+          />
+          <Text style={styles.muted}>0 = off. Splits long takes into chunks.</Text>
+
+          <Text style={styles.label}>Battery saver</Text>
+          <OptionRow
+            options={[
+              { id: 'on', label: 'On' },
+              { id: 'off', label: 'Off' },
+            ]}
+            selected={settings.batterySaver ? 'on' : 'off'}
+            onSelect={(value) =>
+              onChangeSettings((current) => ({
+                ...current,
+                batterySaver: value === 'on',
+              }))
+            }
+          />
+
+          <Text style={styles.label}>App lock</Text>
+          <OptionRow
+            options={[
+              { id: 'off', label: 'Off' },
+              { id: 'on', label: 'On' },
+            ]}
+            selected={settings.appLockEnabled ? 'on' : 'off'}
+            onSelect={(value) =>
+              onChangeSettings((current) => ({
+                ...current,
+                appLockEnabled: value === 'on',
+              }))
+            }
+          />
+          {settings.appLockEnabled ? (
+            <TextInput
+              style={styles.pinInput}
+              value={settings.appLockPin}
+              onChangeText={(appLockPin) =>
+                onChangeSettings((current) => ({
+                  ...current,
+                  appLockPin: appLockPin.replace(/[^0-9]/g, '').slice(0, 6),
+                }))
+              }
+              keyboardType="number-pad"
+              secureTextEntry
+              maxLength={6}
+              placeholder="App passcode"
+              placeholderTextColor="#71717a"
+            />
+          ) : null}
 
           {user ? (
             <Pressable
@@ -273,6 +385,7 @@ export default function AccountSidebar({ open, onClose }: Props) {
               </Text>
             </Pressable>
           )}
+          </ScrollView>
 
           <Pressable
             style={styles.support}
@@ -345,6 +458,35 @@ function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function OptionRow({
+  options,
+  selected,
+  onSelect,
+}: {
+  options: { id: string; label: string }[];
+  selected: string;
+  onSelect: (id: string) => void;
+}) {
+  return (
+    <View style={styles.row}>
+      {options.map((option) => {
+        const active = option.id === selected;
+        return (
+          <Pressable
+            key={option.id}
+            style={[styles.chip, active && styles.chipActive]}
+            onPress={() => onSelect(option.id)}
+          >
+            <Text style={[styles.chipLabel, active && styles.chipLabelActive]}>
+              {option.label}
+            </Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   root: {
     flex: 1,
@@ -355,11 +497,41 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   panel: {
+    alignSelf: 'stretch',
     backgroundColor: '#121214',
     borderLeftWidth: StyleSheet.hairlineWidth,
     borderLeftColor: '#27272a',
     paddingHorizontal: 18,
     gap: 10,
+  },
+  scroll: {
+    flex: 1,
+  },
+  scrollContent: {
+    gap: 10,
+    paddingBottom: 12,
+  },
+  row: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  chip: {
+    backgroundColor: '#2a2a2e',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  chipActive: { backgroundColor: '#e4e4e7' },
+  chipLabel: { color: '#f4f4f5', fontSize: 12, fontWeight: '600' },
+  chipLabelActive: { color: '#111' },
+  pinInput: {
+    borderRadius: 10,
+    backgroundColor: '#1c1c1e',
+    color: '#fff',
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 15,
   },
   title: {
     color: '#fafafa',
