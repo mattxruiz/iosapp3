@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Animated,
   Dimensions,
   Image,
   PanResponder,
@@ -14,7 +15,7 @@ export type LockSurface = 'off' | 'lock' | 'passcode' | 'home';
 type Props = {
   surface: LockSurface;
   wallpaperUri: string | null;
-  homeShotUri: string | null;
+  homeShotUris: string[];
   pin: string;
   onSwipeToPasscode: () => void;
   onUnlock: () => void;
@@ -39,10 +40,110 @@ function formatDate(date: Date) {
   });
 }
 
+const { width: SCREEN_W, height: SCREEN_H } = Dimensions.get('window');
+
+function HomePages({ uris }: { uris: string[] }) {
+  const pages = uris.length > 0 ? uris : [null];
+  const scrollX = useRef(new Animated.Value(0)).current;
+  const [page, setPage] = useState(0);
+  const [pageSize, setPageSize] = useState({ w: SCREEN_W, h: SCREEN_H });
+  const pageKey = uris.join('|');
+
+  useEffect(() => {
+    setPage(0);
+    scrollX.setValue(0);
+  }, [pageKey, scrollX]);
+
+  return (
+    <View
+      style={styles.fill}
+      onLayout={(event) => {
+        const { width, height } = event.nativeEvent.layout;
+        if (width > 0 && height > 0) {
+          setPageSize({ w: width, h: height });
+        }
+      }}
+    >
+      <Animated.ScrollView
+        horizontal
+        pagingEnabled
+        bounces
+        decelerationRate="fast"
+        showsHorizontalScrollIndicator={false}
+        scrollEventThrottle={16}
+        onScroll={Animated.event([{ nativeEvent: { contentOffset: { x: scrollX } } }], {
+          useNativeDriver: true,
+        })}
+        onMomentumScrollEnd={(event) => {
+          const next = Math.round(event.nativeEvent.contentOffset.x / pageSize.w);
+          setPage(Math.max(0, Math.min(pages.length - 1, next)));
+        }}
+      >
+        {pages.map((uri, index) => {
+          const inputRange = [
+            (index - 1) * pageSize.w,
+            index * pageSize.w,
+            (index + 1) * pageSize.w,
+          ];
+          const parallax = scrollX.interpolate({
+            inputRange,
+            outputRange: [-pageSize.w * 0.07, 0, pageSize.w * 0.07],
+            extrapolate: 'clamp',
+          });
+          const scale = scrollX.interpolate({
+            inputRange,
+            outputRange: [0.988, 1, 0.988],
+            extrapolate: 'clamp',
+          });
+          const opacity = scrollX.interpolate({
+            inputRange,
+            outputRange: [0.86, 1, 0.86],
+            extrapolate: 'clamp',
+          });
+
+          return (
+            <View
+              key={`${uri ?? 'empty'}-${index}`}
+              style={{ width: pageSize.w, height: pageSize.h, overflow: 'hidden' }}
+            >
+              <Animated.View
+                style={[
+                  styles.homePageInner,
+                  {
+                    opacity,
+                    transform: [{ translateX: parallax }, { scale }],
+                  },
+                ]}
+              >
+                {uri ? (
+                  <Image source={{ uri }} style={styles.fillImage} resizeMode="cover" />
+                ) : (
+                  <View style={styles.gradient} />
+                )}
+              </Animated.View>
+            </View>
+          );
+        })}
+      </Animated.ScrollView>
+
+      {pages.length > 1 ? (
+        <View style={styles.pageDots} pointerEvents="none">
+          {pages.map((_, index) => (
+            <View
+              key={`dot-${index}`}
+              style={[styles.pageDot, index === page ? styles.pageDotOn : null]}
+            />
+          ))}
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
 export default function LockScreenCover({
   surface,
   wallpaperUri,
-  homeShotUri,
+  homeShotUris,
   pin,
   onSwipeToPasscode,
   onUnlock,
@@ -120,15 +221,7 @@ export default function LockScreenCover({
   }
 
   if (surface === 'home') {
-    return (
-      <View style={styles.fill} pointerEvents="none">
-        {homeShotUri ? (
-          <Image source={{ uri: homeShotUri }} style={styles.fillImage} resizeMode="cover" />
-        ) : (
-          <View style={styles.gradient} />
-        )}
-      </View>
-    );
+    return <HomePages uris={homeShotUris} />;
   }
 
   return (
@@ -156,7 +249,7 @@ export default function LockScreenCover({
           <View style={styles.passcodeDim} />
           <Text style={styles.passcodeTitle}>Enter Passcode</Text>
           <View style={[styles.dots, shake && styles.dotsShake]}>
-            {Array.from({ length: Math.max(pin.length, 6) }).map((_, index) => (
+            {Array.from({ length: Math.max(4, pin.length) }).map((_, index) => (
               <View
                 key={index}
                 style={[styles.dot, index < digits.length ? styles.dotFilled : null]}
@@ -208,13 +301,13 @@ export default function LockScreenCover({
   );
 }
 
-const { width } = Dimensions.get('window');
-const keySize = Math.min(76, (width - 84) / 3);
+const keySize = Math.min(76, (SCREEN_W - 84) / 3);
 
 const styles = StyleSheet.create({
   fill: {
     ...StyleSheet.absoluteFill,
     backgroundColor: '#000',
+    overflow: 'hidden',
   },
   off: {
     ...StyleSheet.absoluteFill,
@@ -224,6 +317,29 @@ const styles = StyleSheet.create({
     ...StyleSheet.absoluteFill,
     width: '100%',
     height: '100%',
+  },
+  homePageInner: {
+    ...StyleSheet.absoluteFill,
+  },
+  pageDots: {
+    position: 'absolute',
+    bottom: 18,
+    alignSelf: 'center',
+    flexDirection: 'row',
+    gap: 7,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: 'rgba(0,0,0,0.18)',
+  },
+  pageDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+    backgroundColor: 'rgba(255,255,255,0.28)',
+  },
+  pageDotOn: {
+    backgroundColor: 'rgba(255,255,255,0.92)',
   },
   gradient: {
     ...StyleSheet.absoluteFill,

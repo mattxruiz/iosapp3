@@ -43,8 +43,10 @@ import LockScreenCover, { type LockSurface } from './components/LockScreenCover'
 import RecUploadRing from './components/RecUploadRing';
 import RecordingHud from './components/RecordingHud';
 import RecordingsLibrary from './components/RecordingsLibrary';
+import TapRippleLayer from './components/TapRippleLayer';
 import TextPresetEditor from './components/TextPresetEditor';
 import { goToPhoneHome } from './goHome';
+import { pulseRecordingHaptic } from './haptics';
 import { ingestRecording } from './recordings';
 import {
   applyUserPreset,
@@ -60,8 +62,9 @@ import {
   loadSettings,
   newTextPreset,
   type OrientationId,
+  lockHomeUris,
   persistCoverImage,
-  persistHomeShot,
+  persistHomeShotPage,
   persistLockWallpaper,
   persistPlaylistImage,
   renameUserPreset,
@@ -71,6 +74,7 @@ import {
   saveUserPreset,
   type Settings,
   type TextPreset,
+  withHomeShotUris,
 } from './settings';
 
 type Phase = 'idle' | 'standby' | 'starting' | 'recording' | 'stopping';
@@ -770,6 +774,9 @@ export default function BlacRec() {
       return;
     }
     setPhase('recording');
+    if (!isContinuation && settingsRef.current.recordingHaptics) {
+      void pulseRecordingHaptic('start');
+    }
   }
 
   continueRef.current = async () => {
@@ -793,6 +800,9 @@ export default function BlacRec() {
     cancelRef.current = true;
     continueSplitRef.current = false;
     setPhase('stopping');
+    if (settingsRef.current.recordingHaptics) {
+      void pulseRecordingHaptic('stop');
+    }
     const recorder = recorderRef.current;
     try {
       if (recorder?.isRecording) {
@@ -970,16 +980,24 @@ export default function BlacRec() {
     setSettings((current) => ({ ...current, lockWallpaperUri, coverPreset: 'lock' }));
   }
 
-  async function chooseHomeShot() {
+  async function addHomeShotPages() {
     const result = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ['images'],
       quality: 0.95,
+      allowsMultipleSelection: true,
+      selectionLimit: 8,
     });
-    if (result.canceled || !result.assets[0]) {
+    if (result.canceled || result.assets.length === 0) {
       return;
     }
-    const homeShotUri = await persistHomeShot(result.assets[0].uri);
-    setSettings((current) => ({ ...current, homeShotUri, coverPreset: 'lock' }));
+    const saved: string[] = [];
+    for (let i = 0; i < result.assets.length; i += 1) {
+      saved.push(await persistHomeShotPage(result.assets[i].uri, i));
+    }
+    setSettings((current) => ({
+      ...withHomeShotUris(current, [...lockHomeUris(current), ...saved].slice(0, 8)),
+      coverPreset: 'lock',
+    }));
   }
 
   async function addPlaylistImages() {
@@ -1081,6 +1099,7 @@ export default function BlacRec() {
   const playlistUri = coverImages[playlistIndex] ?? coverImages[0] ?? null;
 
   return (
+    <TapRippleLayer>
     <View style={styles.root}>
       <StatusBar hidden={covering || needsAppLock} style="light" />
 
@@ -1137,6 +1156,8 @@ export default function BlacRec() {
       {!covering ? (
         <SafeAreaView style={styles.idleLayer} pointerEvents="box-none">
           <View style={styles.topBar}>
+            <View style={styles.topBarSpacer} />
+            <View style={styles.topBarSpacer} />
             <RecUploadRing status={driveRing.status} onPress={() => setAccountOpen(true)}>
               {user?.photoURL ? (
                 <Image source={{ uri: user.photoURL }} style={styles.accountAvatar} />
@@ -1148,8 +1169,6 @@ export default function BlacRec() {
                 </View>
               )}
             </RecUploadRing>
-            <View style={styles.topBarSpacer} />
-            <View style={styles.topBarSpacer} />
           </View>
           <View
             ref={previewSlotRef}
@@ -1168,7 +1187,7 @@ export default function BlacRec() {
                 fit={settings.fit}
                 activeText={activeText}
                 lockWallpaperUri={settings.lockWallpaperUri}
-                homeShotUri={settings.homeShotUri}
+                homeShotUris={lockHomeUris(settings)}
               />
             ) : (
               <View style={styles.previewWindowFrame} />
@@ -1402,12 +1421,46 @@ export default function BlacRec() {
                   ) : null}
                   <Text style={styles.secondaryLabel}>Lock picture</Text>
                 </Pressable>
-                <Pressable style={styles.secondaryButton} onPress={() => void chooseHomeShot()}>
-                  {settings.homeShotUri ? (
-                    <Image source={{ uri: settings.homeShotUri }} style={styles.thumb} />
-                  ) : null}
-                  <Text style={styles.secondaryLabel}>Home picture</Text>
+                <Text style={styles.note}>
+                  Add Springboard screenshots as home pages. After unlock, swipe left/right.
+                  Long-press a thumb to remove.
+                </Text>
+                <Pressable style={styles.secondaryButton} onPress={() => void addHomeShotPages()}>
+                  <Text style={styles.secondaryLabel}>
+                    {lockHomeUris(settings).length > 0
+                      ? `Add home pages (${lockHomeUris(settings).length}/8)`
+                      : 'Add home pages'}
+                  </Text>
                 </Pressable>
+                {lockHomeUris(settings).length > 0 ? (
+                  <View style={styles.homePageRow}>
+                    {lockHomeUris(settings).map((uri, index) => (
+                      <Pressable
+                        key={`${uri}-${index}`}
+                        style={styles.homePageThumbWrap}
+                        onLongPress={() =>
+                          setSettings((current) =>
+                            withHomeShotUris(
+                              current,
+                              lockHomeUris(current).filter((_, i) => i !== index),
+                            ),
+                          )
+                        }
+                      >
+                        <Image source={{ uri }} style={styles.homePageThumb} />
+                        <Text style={styles.homePageIndex}>{index + 1}</Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                ) : null}
+                {lockHomeUris(settings).length > 0 ? (
+                  <Pressable
+                    style={styles.secondaryButton}
+                    onPress={() => setSettings((current) => withHomeShotUris(current, []))}
+                  >
+                    <Text style={styles.secondaryLabel}>Clear home pages</Text>
+                  </Pressable>
+                ) : null}
                 <TextInput
                   style={styles.pinInput}
                   value={settings.lockPin}
@@ -1420,9 +1473,12 @@ export default function BlacRec() {
                   keyboardType="number-pad"
                   secureTextEntry
                   maxLength={6}
-                  placeholder="Fake passcode"
+                  placeholder="Passcode (4–6 digits)"
                   placeholderTextColor="#71717a"
                 />
+                {settings.lockPin.length > 0 && settings.lockPin.length < 4 ? (
+                  <Text style={styles.warn}>Need at least 4 digits.</Text>
+                ) : null}
               </>
             ) : null}
               </>
@@ -1563,7 +1619,7 @@ export default function BlacRec() {
             <LockScreenCover
               surface={lockSurface}
               wallpaperUri={settings.lockWallpaperUri}
-              homeShotUri={settings.homeShotUri}
+              homeShotUris={lockHomeUris(settings)}
               pin={settings.lockPin}
               onSwipeToPasscode={() => {
                 lastLitSurfaceRef.current = 'passcode';
@@ -1659,6 +1715,7 @@ export default function BlacRec() {
         />
       ) : null}
     </View>
+    </TapRippleLayer>
   );
 }
 
@@ -1669,7 +1726,7 @@ function CoverLookPreview({
   fit,
   activeText,
   lockWallpaperUri,
-  homeShotUri,
+  homeShotUris,
 }: {
   usePhoneRegularly: boolean;
   coverPreset: CoverPreset;
@@ -1677,7 +1734,7 @@ function CoverLookPreview({
   fit: FitId;
   activeText: TextPreset | null;
   lockWallpaperUri: string | null;
-  homeShotUri: string | null;
+  homeShotUris: string[];
 }) {
   if (usePhoneRegularly || coverPreset === 'black') {
     return <View style={styles.coverLookRoot} />;
@@ -1719,7 +1776,7 @@ function CoverLookPreview({
   }
 
   if (coverPreset === 'lock') {
-    const uri = lockWallpaperUri ?? homeShotUri;
+    const uri = lockWallpaperUri ?? homeShotUris[0] ?? null;
     return (
       <View style={styles.coverLookRoot}>
         {uri ? (
@@ -1727,7 +1784,11 @@ function CoverLookPreview({
         ) : null}
         <View style={styles.coverLookLockChrome}>
           <Text style={styles.coverLookLockTime}>9:41</Text>
-          <Text style={styles.coverLookLockDate}>Lock cover</Text>
+          <Text style={styles.coverLookLockDate}>
+            {homeShotUris.length > 1
+              ? `Lock · ${homeShotUris.length} home pages`
+              : 'Lock cover'}
+          </Text>
         </View>
       </View>
     );
@@ -1798,6 +1859,36 @@ const styles = StyleSheet.create({
   },
   topBarSpacer: {
     width: 40,
+  },
+  homePageRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  homePageThumbWrap: {
+    width: 56,
+    height: 96,
+    borderRadius: 10,
+    overflow: 'hidden',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255,255,255,0.16)',
+    backgroundColor: '#18181b',
+  },
+  homePageThumb: {
+    width: '100%',
+    height: '100%',
+  },
+  homePageIndex: {
+    position: 'absolute',
+    right: 4,
+    bottom: 4,
+    color: '#fafafa',
+    fontSize: 10,
+    fontWeight: '700',
+    backgroundColor: 'rgba(0,0,0,0.45)',
+    paddingHorizontal: 4,
+    borderRadius: 4,
+    overflow: 'hidden',
   },
   previewEyeHit: {
     position: 'absolute',

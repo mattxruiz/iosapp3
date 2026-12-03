@@ -71,7 +71,52 @@
       ],
       "expo-secure-store",
       "expo-video",
-      "expo-audio"
+      "expo-audio",
+      [
+        "expo-alternate-app-icons",
+        [
+          {
+            "name": "Icon1",
+            "ios": "./assets/icons/icon-1.png",
+            "android": {
+              "foregroundImage": "./assets/icons/icon-1.png",
+              "backgroundColor": "#3478F6"
+            }
+          },
+          {
+            "name": "Icon2",
+            "ios": "./assets/icons/icon-2.png",
+            "android": {
+              "foregroundImage": "./assets/icons/icon-2.png",
+              "backgroundColor": "#000000"
+            }
+          },
+          {
+            "name": "Icon3",
+            "ios": "./assets/icons/icon-3.png",
+            "android": {
+              "foregroundImage": "./assets/icons/icon-3.png",
+              "backgroundColor": "#F2F2F7"
+            }
+          },
+          {
+            "name": "Icon4",
+            "ios": "./assets/icons/icon-4.png",
+            "android": {
+              "foregroundImage": "./assets/icons/icon-4.png",
+              "backgroundColor": "#FF3B30"
+            }
+          },
+          {
+            "name": "Icon5",
+            "ios": "./assets/icons/icon-5.png",
+            "android": {
+              "foregroundImage": "./assets/icons/icon-5.png",
+              "backgroundColor": "#0AC5B8"
+            }
+          }
+        ]
+      ]
     ]
   }
 }

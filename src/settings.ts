@@ -6,6 +6,7 @@ const STORAGE_KEY = 'blacrec-settings-v5';
 const COVER_FILE = 'blacrec-screen.jpg';
 const LOCK_WALL_FILE = 'blacrec-lock-wallpaper.jpg';
 const HOME_SHOT_FILE = 'blacrec-home-shot.jpg';
+const MAX_HOME_SHOTS = 8;
 
 export type ResolutionId = '720' | '1080' | '4k';
 export type FpsId = 24 | 30 | 60;
@@ -61,7 +62,10 @@ export type Settings = {
   textPresets: TextPreset[];
   activeTextPresetId: string | null;
   lockWallpaperUri: string | null;
+  /** @deprecated Prefer homeShotUris — kept for older saves/presets. */
   homeShotUri: string | null;
+  /** Home-screen page screenshots for lock cover swipe. */
+  homeShotUris: string[];
   lockPin: string;
   appLockEnabled: boolean;
   appLockPin: string;
@@ -75,6 +79,8 @@ export type Settings = {
   usePhoneRegularly: boolean;
   /** Manual camera zoom from fullscreen pinch; null = lens default. */
   cameraZoom: number | null;
+  /** Soft haptic pulse when a take starts / stops. */
+  recordingHaptics: boolean;
   userPresets: UserPreset[];
   activeUserPresetId: string | null;
 };
@@ -95,6 +101,7 @@ export const DEFAULT_SETTINGS: Settings = {
   activeTextPresetId: null,
   lockWallpaperUri: null,
   homeShotUri: null,
+  homeShotUris: [],
   lockPin: '',
   appLockEnabled: false,
   appLockPin: '',
@@ -106,6 +113,7 @@ export const DEFAULT_SETTINGS: Settings = {
   autoSaveToPhotos: true,
   usePhoneRegularly: false,
   cameraZoom: null,
+  recordingHaptics: false,
   userPresets: [],
   activeUserPresetId: null,
 };
@@ -164,11 +172,24 @@ function migrate(raw: Partial<Settings>): Settings {
   } else if (LEGACY_SKINS.has(String(coverPreset))) {
     coverPreset = 'black';
   }
+  const legacyHome =
+    typeof (raw as { homeShotUri?: unknown }).homeShotUri === 'string'
+      ? ((raw as { homeShotUri: string }).homeShotUri as string)
+      : null;
+  const homeShotUrisRaw = Array.isArray((raw as { homeShotUris?: unknown }).homeShotUris)
+    ? ((raw as { homeShotUris: string[] }).homeShotUris as string[])
+    : [];
+  const homeShotUris = (
+    homeShotUrisRaw.length > 0 ? homeShotUrisRaw : legacyHome ? [legacyHome] : []
+  ).slice(0, MAX_HOME_SHOTS);
+
   return {
     ...DEFAULT_SETTINGS,
     ...raw,
     coverPreset: (coverPreset as CoverPreset | undefined) ?? DEFAULT_SETTINGS.coverPreset,
     playlistUris,
+    homeShotUris,
+    homeShotUri: homeShotUris[0] ?? null,
     lockPin: typeof raw.lockPin === 'string' ? raw.lockPin.replace(/[^0-9]/g, '').slice(0, 6) : '',
     appLockPin:
       typeof raw.appLockPin === 'string' ? raw.appLockPin.replace(/[^0-9]/g, '').slice(0, 6) : '',
@@ -190,6 +211,10 @@ function migrate(raw: Partial<Settings>): Settings {
       typeof raw.cameraZoom === 'number' && Number.isFinite(raw.cameraZoom)
         ? raw.cameraZoom
         : DEFAULT_SETTINGS.cameraZoom,
+    recordingHaptics:
+      typeof (raw as { recordingHaptics?: unknown }).recordingHaptics === 'boolean'
+        ? Boolean((raw as { recordingHaptics: boolean }).recordingHaptics)
+        : DEFAULT_SETTINGS.recordingHaptics,
     userPresets: Array.isArray(raw.userPresets) ? raw.userPresets : [],
     activeUserPresetId:
       typeof raw.activeUserPresetId === 'string' ? raw.activeUserPresetId : null,
@@ -209,11 +234,13 @@ export async function loadSettings(): Promise<Settings> {
       return DEFAULT_SETTINGS;
     }
     const parsed = migrate(JSON.parse(raw) as Partial<Settings>);
+    const homeShotUris = await filesOrEmpty(parsed.homeShotUris);
     return {
       ...parsed,
       coverUri: await fileOrNull(parsed.coverUri),
       lockWallpaperUri: await fileOrNull(parsed.lockWallpaperUri),
-      homeShotUri: await fileOrNull(parsed.homeShotUri),
+      homeShotUris,
+      homeShotUri: homeShotUris[0] ?? null,
       playlistUris: await filesOrEmpty(parsed.playlistUris),
     };
   } catch {
@@ -247,8 +274,28 @@ export async function persistHomeShot(sourceUri: string): Promise<string> {
   return persistNamedImage(sourceUri, HOME_SHOT_FILE);
 }
 
+export async function persistHomeShotPage(sourceUri: string, index: number): Promise<string> {
+  return persistNamedImage(sourceUri, `blacrec-home-page-${index}-${Date.now()}.jpg`);
+}
+
 export async function persistPlaylistImage(sourceUri: string, index: number): Promise<string> {
   return persistNamedImage(sourceUri, `blacrec-playlist-${index}-${Date.now()}.jpg`);
+}
+
+export function lockHomeUris(settings: Settings): string[] {
+  if (settings.homeShotUris.length > 0) {
+    return settings.homeShotUris.slice(0, MAX_HOME_SHOTS);
+  }
+  return settings.homeShotUri ? [settings.homeShotUri] : [];
+}
+
+export function withHomeShotUris(settings: Settings, uris: string[]): Settings {
+  const homeShotUris = uris.slice(0, MAX_HOME_SHOTS);
+  return {
+    ...settings,
+    homeShotUris,
+    homeShotUri: homeShotUris[0] ?? null,
+  };
 }
 
 export function newTextPreset(name = 'My text'): TextPreset {
@@ -286,7 +333,7 @@ export function coverReady(settings: Settings): boolean {
     );
   }
   return Boolean(
-    settings.lockWallpaperUri && settings.homeShotUri && settings.lockPin.length >= 4,
+    settings.lockWallpaperUri && lockHomeUris(settings).length > 0 && settings.lockPin.length >= 4,
   );
 }
 
@@ -316,9 +363,18 @@ export function applyUserPreset(settings: Settings, preset: UserPreset): Setting
   } else if (LEGACY_SKINS.has(String(snap.coverPreset))) {
     snap.coverPreset = 'black';
   }
+  const homeFromSnap = Array.isArray(snap.homeShotUris) ? snap.homeShotUris : [];
+  const homeShotUris =
+    homeFromSnap.length > 0
+      ? homeFromSnap.slice(0, MAX_HOME_SHOTS)
+      : snap.homeShotUri
+        ? [snap.homeShotUri]
+        : [];
   return {
     ...settings,
     ...snap,
+    homeShotUris,
+    homeShotUri: homeShotUris[0] ?? null,
     userPresets: settings.userPresets,
     activeUserPresetId: preset.id,
     appLockPin: settings.appLockPin,

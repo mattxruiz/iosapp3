@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   Animated,
   Dimensions,
   Easing,
@@ -16,8 +17,16 @@ import {
 } from 'react-native';
 import Slider from '@react-native-community/slider';
 import * as Clipboard from 'expo-clipboard';
+import * as ImagePicker from 'expo-image-picker';
 import Svg, { Path } from 'react-native-svg';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import {
+  APP_ICON_TEMPLATES,
+  applyAppIcon,
+  canChangeAppIcon,
+  currentAppIconName,
+  type AppIconTemplateId,
+} from '../appIcon';
 import { useAuth } from '../auth/AuthContext';
 import {
   DAILY_QUOTA_SECONDS,
@@ -78,6 +87,8 @@ export default function AccountSidebar({
   const [refreshing, setRefreshing] = useState(false);
   const [supportOpen, setSupportOpen] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [iconBusy, setIconBusy] = useState(false);
+  const [activeIcon, setActiveIcon] = useState<string | null>(null);
   const [buying, setBuying] = useState(false);
   const [buyOpen, setBuyOpen] = useState(false);
 
@@ -89,8 +100,51 @@ export default function AccountSidebar({
     if (open) {
       closingRef.current = false;
       translateX.setValue(0);
+      setActiveIcon(currentAppIconName());
     }
   }, [open, translateX]);
+
+  async function pickIcon(name: AppIconTemplateId | null) {
+    if (!unlimited) {
+      setBuyOpen(true);
+      return;
+    }
+    if (iconBusy) {
+      return;
+    }
+    setIconBusy(true);
+    try {
+      await applyAppIcon(name);
+      setActiveIcon(name);
+    } catch (error) {
+      Alert.alert(
+        'Icon change failed',
+        error instanceof Error ? error.message : 'Unknown error',
+      );
+    } finally {
+      setIconBusy(false);
+    }
+  }
+
+  async function pickCustomIconImage() {
+    if (!unlimited) {
+      setBuyOpen(true);
+      return;
+    }
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'],
+      quality: 1,
+      allowsEditing: true,
+      aspect: [1, 1],
+    });
+    if (result.canceled || !result.assets[0]) {
+      return;
+    }
+    Alert.alert(
+      'Custom Home icon',
+      'Apple only allows Home Screen icons that ship inside the app build. Pick templates 1–5 for a live icon change. Your photo can’t become the Springboard icon without a new IPA.',
+    );
+  }
 
   useEffect(() => {
     if (!refreshing) {
@@ -282,6 +336,56 @@ export default function AccountSidebar({
             <Text style={styles.secondaryLabel}>Recordings</Text>
           </Pressable>
 
+          <Text style={styles.label}>Home Screen icon · Unlimited</Text>
+          {!unlimited ? (
+            <Pressable style={styles.secondary} onPress={() => setBuyOpen(true)}>
+              <Text style={styles.secondaryLabel}>Unlock to change app icon</Text>
+            </Pressable>
+          ) : (
+            <>
+              <Text style={styles.muted}>
+                Templates 1–5 (popular-app styles). Default restores BlacRec.
+                {canChangeAppIcon() ? '' : ' Needs a rebuilt install.'}
+              </Text>
+              <View style={styles.iconRow}>
+                <Pressable
+                  style={[
+                    styles.iconChip,
+                    activeIcon == null && styles.iconChipOn,
+                  ]}
+                  disabled={iconBusy}
+                  onPress={() => void pickIcon(null)}
+                >
+                  <Image source={require('../../assets/icon.png')} style={styles.iconPreview} />
+                  <Text style={styles.iconChipLabel}>Default</Text>
+                </Pressable>
+                {APP_ICON_TEMPLATES.map((item) => {
+                  const on = activeIcon === item.id;
+                  return (
+                    <Pressable
+                      key={item.id}
+                      style={[styles.iconChip, on && styles.iconChipOn]}
+                      disabled={iconBusy}
+                      onPress={() => void pickIcon(item.id)}
+                    >
+                      <Image source={item.preview} style={styles.iconPreview} />
+                      <Text style={styles.iconChipLabel}>{item.label}</Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+              <Pressable
+                style={styles.secondary}
+                disabled={iconBusy}
+                onPress={() => void pickCustomIconImage()}
+              >
+                <Text style={styles.secondaryLabel}>
+                  {iconBusy ? 'Changing…' : 'Custom image…'}
+                </Text>
+              </Pressable>
+            </>
+          )}
+
           <Text style={styles.label}>Auto-save to Photos</Text>
           <OptionRow
             options={[
@@ -332,6 +436,22 @@ export default function AccountSidebar({
               }))
             }
           />
+
+          <Text style={styles.label}>Recording haptics</Text>
+          <OptionRow
+            options={[
+              { id: 'on', label: 'On' },
+              { id: 'off', label: 'Off' },
+            ]}
+            selected={settings.recordingHaptics ? 'on' : 'off'}
+            onSelect={(value) =>
+              onChangeSettings((current) => ({
+                ...current,
+                recordingHaptics: value === 'on',
+              }))
+            }
+          />
+          <Text style={styles.muted}>Soft vibrate when a take starts or stops.</Text>
 
           <Text style={styles.label}>App lock</Text>
           <OptionRow
@@ -646,6 +766,36 @@ const styles = StyleSheet.create({
   secondaryLabel: {
     color: '#e4e4e7',
     fontWeight: '600',
+  },
+  iconRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  iconChip: {
+    width: 72,
+    alignItems: 'center',
+    gap: 4,
+    paddingVertical: 6,
+    paddingHorizontal: 4,
+    borderRadius: 12,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: '#3f3f46',
+    backgroundColor: '#1a1a1d',
+  },
+  iconChipOn: {
+    borderColor: '#e4e4e7',
+    backgroundColor: '#27272a',
+  },
+  iconPreview: {
+    width: 44,
+    height: 44,
+    borderRadius: 10,
+  },
+  iconChipLabel: {
+    color: '#a1a1aa',
+    fontSize: 11,
+    fontWeight: '700',
   },
   danger: {
     marginTop: 8,

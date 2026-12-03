@@ -10,7 +10,7 @@ jobs:
     env:
       # Bump only when native deps/plugins change or warm cache looks broken.
       # package-lock/app.json hash already busts cache for dependency changes.
-      CACHE_EPOCH: v10
+      CACHE_EPOCH: v11
     steps:
       - name: Check out the app
         uses: actions/checkout@v4

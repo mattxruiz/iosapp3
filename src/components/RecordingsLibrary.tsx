@@ -4,6 +4,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ElementRef,
   type ReactNode,
 } from 'react';
 import {
@@ -11,6 +12,7 @@ import {
   Alert,
   Animated,
   Dimensions,
+  Easing,
   FlatList,
   Modal,
   PanResponder,
@@ -43,6 +45,7 @@ type Props = {
 };
 
 const DELETE_WIDTH = 84;
+const SCREEN_W = Dimensions.get('window').width;
 
 function TrashIcon() {
   return (
@@ -62,7 +65,10 @@ function TrashIcon() {
 export default function RecordingsLibrary({ visible, onClose }: Props) {
   const [items, setItems] = useState<AppRecording[]>([]);
   const [loading, setLoading] = useState(false);
-  const [active, setActive] = useState<AppRecording | null>(null);
+  const [playerItem, setPlayerItem] = useState<AppRecording | null>(null);
+  const [playerMounted, setPlayerMounted] = useState(false);
+  const navProgress = useRef(new Animated.Value(0)).current;
+  const navBusyRef = useRef(false);
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -76,9 +82,55 @@ export default function RecordingsLibrary({ visible, onClose }: Props) {
   useEffect(() => {
     if (visible) {
       void refresh();
-      setActive(null);
     }
-  }, [visible, refresh]);
+    navBusyRef.current = false;
+    navProgress.stopAnimation();
+    navProgress.setValue(0);
+    setPlayerItem(null);
+    setPlayerMounted(false);
+  }, [visible, refresh, navProgress]);
+
+  function openPlayer(item: AppRecording) {
+    if (navBusyRef.current) {
+      return;
+    }
+    navBusyRef.current = true;
+    setPlayerItem(item);
+    setPlayerMounted(true);
+    navProgress.setValue(0);
+    Animated.timing(navProgress, {
+      toValue: 1,
+      duration: 220,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start(({ finished }) => {
+      if (finished) {
+        navBusyRef.current = false;
+      }
+    });
+  }
+
+  function closePlayer() {
+    if (navBusyRef.current) {
+      return;
+    }
+    navBusyRef.current = true;
+    Animated.timing(navProgress, {
+      toValue: 0,
+      duration: 200,
+      easing: Easing.inOut(Easing.cubic),
+      useNativeDriver: true,
+    }).start(({ finished }) => {
+      if (!finished) {
+        navBusyRef.current = false;
+        return;
+      }
+      setPlayerMounted(false);
+      setPlayerItem(null);
+      navBusyRef.current = false;
+      void refresh();
+    });
+  }
 
   function confirmDeleteItem(item: AppRecording) {
     Alert.alert(
@@ -117,19 +169,33 @@ export default function RecordingsLibrary({ visible, onClose }: Props) {
     }
   }
 
+  const listShift = navProgress.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0, -SCREEN_W * 0.18],
+  });
+  const listFade = navProgress.interpolate({
+    inputRange: [0, 1],
+    outputRange: [1, 0.55],
+  });
+  const playerShift = navProgress.interpolate({
+    inputRange: [0, 1],
+    outputRange: [SCREEN_W, 0],
+  });
+
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
       <SafeAreaView style={styles.screen}>
-        {active ? (
-          <RecordingPlayer
-            recording={active}
-            onBack={async () => {
-              setActive(null);
-              await refresh();
-            }}
-          />
-        ) : (
-          <>
+        <View style={styles.navRoot}>
+          <Animated.View
+            style={[
+              styles.navPage,
+              {
+                opacity: listFade,
+                transform: [{ translateX: listShift }],
+              },
+            ]}
+            pointerEvents={playerMounted ? 'none' : 'auto'}
+          >
             <View style={styles.header}>
               <Text style={styles.title}>Recordings</Text>
               <Pressable onPress={onClose}>
@@ -146,7 +212,7 @@ export default function RecordingsLibrary({ visible, onClose }: Props) {
                 ListEmptyComponent={<Text style={styles.empty}>No recordings yet.</Text>}
                 renderItem={({ item }) => (
                   <SwipeableRow
-                    onOpen={() => setActive(item)}
+                    onOpen={() => openPlayer(item)}
                     onDelete={() => confirmDeleteItem(item)}
                   >
                     <View style={{ flex: 1 }}>
@@ -160,8 +226,20 @@ export default function RecordingsLibrary({ visible, onClose }: Props) {
                 )}
               />
             )}
-          </>
-        )}
+          </Animated.View>
+
+          {playerMounted && playerItem ? (
+            <Animated.View
+              style={[
+                styles.navPage,
+                styles.navPlayer,
+                { transform: [{ translateX: playerShift }] },
+              ]}
+            >
+              <RecordingPlayer recording={playerItem} onBack={closePlayer} />
+            </Animated.View>
+          ) : null}
+        </View>
       </SafeAreaView>
     </Modal>
   );
@@ -255,6 +333,8 @@ function RecordingPlayer({
   const [scrubPos, setScrubPos] = useState(0);
   const [scrubbing, setScrubbing] = useState(false);
   const [durationSec, setDurationSec] = useState(Math.max(1, recording.durationSec || 1));
+  const [trackWidth, setTrackWidth] = useState(1);
+  const trackHitRef = useRef<ElementRef<typeof View>>(null);
 
   const uri = draft.localPath.startsWith('file://')
     ? draft.localPath
@@ -280,6 +360,23 @@ function RecordingPlayer({
     status: player.status,
   });
 
+  const heightAnim = useRef(new Animated.Value(VIDEO_COLLAPSED)).current;
+  const dragStartH = useRef(VIDEO_COLLAPSED);
+  const expandedRef = useRef(false);
+  const videoExpandedRef = useRef(videoExpanded);
+  const durationRef = useRef(durationSec);
+  const scrubPosRef = useRef(scrubPos);
+  const scrubbingRef = useRef(false);
+  const wasPlayingRef = useRef(false);
+  const trackWidthRef = useRef(1);
+  const trackPageXRef = useRef(0);
+  const scrubEndTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const playerRef = useRef(player);
+  playerRef.current = player;
+  videoExpandedRef.current = videoExpanded;
+  durationRef.current = durationSec;
+  scrubPosRef.current = scrubPos;
+
   useEffect(() => {
     const d = player.duration;
     if (typeof d === 'number' && Number.isFinite(d) && d > 0) {
@@ -288,26 +385,105 @@ function RecordingPlayer({
   }, [player, statusPayload.status, timePayload.currentTime]);
 
   useEffect(() => {
-    if (!scrubbing) {
-      setScrubPos(timePayload.currentTime ?? player.currentTime ?? 0);
+    if (scrubbingRef.current) {
+      return;
     }
-  }, [timePayload.currentTime, scrubbing, player]);
+    const next = timePayload.currentTime ?? player.currentTime ?? 0;
+    scrubPosRef.current = next;
+    setScrubPos(next);
+  }, [timePayload.currentTime, player]);
+
+  useEffect(() => {
+    return () => {
+      if (scrubEndTimerRef.current) {
+        clearTimeout(scrubEndTimerRef.current);
+      }
+    };
+  }, []);
 
   const sorted = useMemo(
     () => normalizeMarkers(draft.markers, draft.durationSec),
     [draft.markers, draft.durationSec],
   );
 
-  const heightAnim = useRef(new Animated.Value(VIDEO_COLLAPSED)).current;
-  const dragStartH = useRef(VIDEO_COLLAPSED);
-  const expandedRef = useRef(false);
-  const videoExpandedRef = useRef(videoExpanded);
-  const durationRef = useRef(durationSec);
-  const scrubPosRef = useRef(scrubPos);
-  const trackWidthRef = useRef(1);
-  videoExpandedRef.current = videoExpanded;
-  durationRef.current = durationSec;
-  scrubPosRef.current = scrubPos;
+  const scrubTimeFromPageX = (pageX: number): number => {
+    const ratio = Math.min(
+      1,
+      Math.max(0, (pageX - trackPageXRef.current) / Math.max(1, trackWidthRef.current)),
+    );
+    return ratio * durationRef.current;
+  };
+
+  const beginScrubRef = useRef<(pageX: number) => void>(() => {});
+  const moveScrubRef = useRef<(pageX: number) => void>(() => {});
+  const endScrubRef = useRef<() => void>(() => {});
+  const jumpToTimeRef = useRef<(sec: number) => void>(() => {});
+
+  beginScrubRef.current = (pageX: number) => {
+    if (scrubEndTimerRef.current) {
+      clearTimeout(scrubEndTimerRef.current);
+      scrubEndTimerRef.current = null;
+    }
+    scrubbingRef.current = true;
+    setScrubbing(true);
+    wasPlayingRef.current = playerRef.current.playing;
+    if (playerRef.current.playing) {
+      playerRef.current.pause();
+    }
+    const next = scrubTimeFromPageX(pageX);
+    scrubPosRef.current = next;
+    setScrubPos(next);
+  };
+
+  moveScrubRef.current = (pageX: number) => {
+    if (!scrubbingRef.current) {
+      return;
+    }
+    const next = scrubTimeFromPageX(pageX);
+    scrubPosRef.current = next;
+    setScrubPos(next);
+  };
+
+  endScrubRef.current = () => {
+    if (!scrubbingRef.current) {
+      return;
+    }
+    const next = scrubPosRef.current;
+    playerRef.current.currentTime = next;
+    scrubPosRef.current = next;
+    setScrubPos(next);
+    if (scrubEndTimerRef.current) {
+      clearTimeout(scrubEndTimerRef.current);
+    }
+    scrubEndTimerRef.current = setTimeout(() => {
+      scrubbingRef.current = false;
+      setScrubbing(false);
+      if (wasPlayingRef.current) {
+        playerRef.current.play();
+      }
+      scrubEndTimerRef.current = null;
+    }, 120);
+  };
+
+  jumpToTimeRef.current = (sec: number) => {
+    const next = Math.min(durationRef.current, Math.max(0, sec));
+    if (scrubEndTimerRef.current) {
+      clearTimeout(scrubEndTimerRef.current);
+      scrubEndTimerRef.current = null;
+    }
+    scrubbingRef.current = true;
+    setScrubbing(true);
+    wasPlayingRef.current = false;
+    playerRef.current.pause();
+    playerRef.current.currentTime = next;
+    scrubPosRef.current = next;
+    setScrubPos(next);
+    scrubEndTimerRef.current = setTimeout(() => {
+      scrubbingRef.current = false;
+      setScrubbing(false);
+      scrubEndTimerRef.current = null;
+    }, 120);
+  };
 
   const dragPan = useRef(
     PanResponder.create({
@@ -354,38 +530,16 @@ function RecordingPlayer({
       onMoveShouldSetPanResponder: () => true,
       onPanResponderTerminationRequest: () => false,
       onPanResponderGrant: (evt) => {
-        setScrubbing(true);
-        const ratio = Math.min(
-          1,
-          Math.max(0, evt.nativeEvent.locationX / Math.max(1, trackWidthRef.current)),
-        );
-        const next = ratio * durationRef.current;
-        scrubPosRef.current = next;
-        setScrubPos(next);
+        beginScrubRef.current(evt.nativeEvent.pageX);
       },
-      onPanResponderMove: (evt) => {
-        const ratio = Math.min(
-          1,
-          Math.max(0, evt.nativeEvent.locationX / Math.max(1, trackWidthRef.current)),
-        );
-        const next = ratio * durationRef.current;
-        scrubPosRef.current = next;
-        setScrubPos(next);
+      onPanResponderMove: (_evt, gesture) => {
+        moveScrubRef.current(gesture.moveX);
       },
-      onPanResponderRelease: (evt) => {
-        const ratio = Math.min(
-          1,
-          Math.max(0, evt.nativeEvent.locationX / Math.max(1, trackWidthRef.current)),
-        );
-        const next = ratio * durationRef.current;
-        player.currentTime = next;
-        scrubPosRef.current = next;
-        setScrubPos(next);
-        setScrubbing(false);
+      onPanResponderRelease: () => {
+        endScrubRef.current();
       },
       onPanResponderTerminate: () => {
-        player.currentTime = scrubPosRef.current;
-        setScrubbing(false);
+        endScrubRef.current();
       },
     }),
   ).current;
@@ -500,8 +654,10 @@ function RecordingPlayer({
   }
 
   const duration = Math.max(1, durationSec, draft.durationSec || 0);
-  const displayPos = scrubbing ? scrubPos : timePayload.currentTime ?? scrubPos;
+  const displayPos = scrubbing || scrubbingRef.current ? scrubPos : timePayload.currentTime ?? scrubPos;
   const progress = Math.min(1, Math.max(0, displayPos / duration));
+  const usableTrack = Math.max(0, trackWidth - 16);
+  const thumbLeft = progress * usableTrack;
 
   return (
     <View style={styles.playerRoot}>
@@ -547,16 +703,38 @@ function RecordingPlayer({
           <View style={styles.scrubRow}>
             <Text style={styles.scrubTime}>{formatTimer(Math.floor(displayPos))}</Text>
             <View
+              ref={trackHitRef}
               style={styles.scrubTrackHit}
               onLayout={(e) => {
-                trackWidthRef.current = Math.max(1, e.nativeEvent.layout.width);
+                const width = Math.max(1, e.nativeEvent.layout.width);
+                trackWidthRef.current = width;
+                setTrackWidth(width);
+                trackHitRef.current?.measureInWindow((x) => {
+                  trackPageXRef.current = x;
+                });
               }}
-              {...scrubPan.panHandlers}
             >
-              <View style={styles.scrubTrack}>
-                <View style={[styles.scrubFill, { width: `${progress * 100}%` }]} />
-                <View style={[styles.scrubThumb, { left: `${progress * 100}%` }]} />
+              <View style={styles.scrubPanLayer} {...scrubPan.panHandlers} />
+              <View style={styles.scrubTrack} pointerEvents="none">
+                <View style={[styles.scrubFill, { width: Math.max(0, thumbLeft + 8) }]} />
               </View>
+              <View style={[styles.scrubThumb, { left: thumbLeft }]} pointerEvents="none" />
+              {sorted.map((marker) => {
+                const markerLeft =
+                  (Math.min(duration, Math.max(0, marker.sec)) / duration) * usableTrack;
+                return (
+                  <Pressable
+                    key={`tip-${marker.id}`}
+                    style={[
+                      styles.markerTip,
+                      marker.locked ? styles.markerTipLocked : null,
+                      { left: markerLeft },
+                    ]}
+                    hitSlop={10}
+                    onPress={() => jumpToTimeRef.current(marker.sec)}
+                  />
+                );
+              })}
             </View>
             <Text style={styles.scrubTime}>{formatTimer(Math.floor(duration))}</Text>
           </View>
@@ -587,9 +765,7 @@ function RecordingPlayer({
           {sorted.map((item) => (
             <View key={item.id} style={styles.markerRow}>
               <Pressable
-                onPress={() => {
-                  player.currentTime = item.sec;
-                }}
+                onPress={() => jumpToTimeRef.current(item.sec)}
                 style={{ flex: 1 }}
               >
                 <Text style={styles.markerText}>
@@ -661,6 +837,18 @@ function RecordingPlayer({
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: '#0a0a0a' },
+  navRoot: {
+    flex: 1,
+    overflow: 'hidden',
+  },
+  navPage: {
+    flex: 1,
+  },
+  navPlayer: {
+    ...StyleSheet.absoluteFill,
+    backgroundColor: '#0a0a0a',
+    zIndex: 2,
+  },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -752,32 +940,57 @@ const styles = StyleSheet.create({
   },
   scrubTrackHit: {
     flex: 1,
-    height: 36,
+    height: 40,
     justifyContent: 'center',
+    position: 'relative',
+  },
+  scrubPanLayer: {
+    ...StyleSheet.absoluteFill,
+    zIndex: 1,
   },
   scrubTrack: {
     height: 4,
     borderRadius: 2,
     backgroundColor: '#3f3f46',
     overflow: 'visible',
-    position: 'relative',
+    marginHorizontal: 8,
+    zIndex: 2,
   },
   scrubFill: {
-    position: 'absolute',
-    left: 0,
-    top: 0,
-    bottom: 0,
+    height: 4,
     backgroundColor: '#fafafa',
     borderRadius: 2,
   },
   scrubThumb: {
     position: 'absolute',
-    top: -6,
-    marginLeft: -8,
+    top: 12,
+    marginLeft: 0,
     width: 16,
     height: 16,
     borderRadius: 8,
     backgroundColor: '#fafafa',
+    borderWidth: 2,
+    borderColor: 'rgba(10,10,10,0.35)',
+    zIndex: 3,
+  },
+  markerTip: {
+    position: 'absolute',
+    top: 12,
+    width: 16,
+    height: 16,
+    borderRadius: 8,
+    backgroundColor: '#fafafa',
+    borderWidth: 2,
+    borderColor: 'rgba(10,10,10,0.35)',
+    zIndex: 4,
+  },
+  markerTipLocked: {
+    backgroundColor: '#a1a1aa',
+    width: 12,
+    height: 12,
+    borderRadius: 6,
+    top: 14,
+    marginLeft: 2,
   },
   scrubTime: {
     color: '#e4e4e7',
