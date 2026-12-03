@@ -42,6 +42,8 @@ import {
 type Props = {
   visible: boolean;
   onClose: () => void;
+  /** Free accounts always watermark; Unlimited may hide via settings. */
+  showWatermark?: boolean;
 };
 
 const DELETE_WIDTH = 84;
@@ -62,7 +64,11 @@ function TrashIcon() {
   );
 }
 
-export default function RecordingsLibrary({ visible, onClose }: Props) {
+export default function RecordingsLibrary({
+  visible,
+  onClose,
+  showWatermark = true,
+}: Props) {
   const [items, setItems] = useState<AppRecording[]>([]);
   const [loading, setLoading] = useState(false);
   const [playerItem, setPlayerItem] = useState<AppRecording | null>(null);
@@ -236,7 +242,11 @@ export default function RecordingsLibrary({ visible, onClose }: Props) {
                 { transform: [{ translateX: playerShift }] },
               ]}
             >
-              <RecordingPlayer recording={playerItem} onBack={closePlayer} />
+              <RecordingPlayer
+                recording={playerItem}
+                onBack={closePlayer}
+                showWatermark={showWatermark}
+              />
             </Animated.View>
           ) : null}
         </View>
@@ -318,9 +328,11 @@ const VIDEO_COLLAPSED = 220;
 function RecordingPlayer({
   recording,
   onBack,
+  showWatermark,
 }: {
   recording: AppRecording;
   onBack: () => void;
+  showWatermark: boolean;
 }) {
   const winH = Dimensions.get('window').height;
   const videoExpanded = Math.max(winH - 24, winH * 0.92);
@@ -682,6 +694,12 @@ function RecordingPlayer({
             contentFit="contain"
             fullscreenOptions={{ enable: false }}
           />
+          {showWatermark ? (
+            <View style={styles.watermark} pointerEvents="none">
+              <Text style={styles.watermarkBlack}>www.blacrec.com</Text>
+              <Text style={styles.watermarkWhite}>www.blacrec.com</Text>
+            </View>
+          ) : null}
         </View>
 
         {expanded ? (
@@ -894,6 +912,26 @@ const styles = StyleSheet.create({
   },
   video: {
     ...StyleSheet.absoluteFill,
+  },
+  watermark: {
+    position: 'absolute',
+    right: 10,
+    bottom: 10,
+    alignItems: 'flex-end',
+    zIndex: 6,
+  },
+  watermarkBlack: {
+    color: '#000000',
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 0.2,
+  },
+  watermarkWhite: {
+    color: '#ffffff',
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 0.2,
+    marginTop: 1,
   },
   expandTopBar: {
     position: 'absolute',

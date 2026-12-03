@@ -81,6 +81,8 @@ export type Settings = {
   cameraZoom: number | null;
   /** Soft haptic pulse when a take starts / stops. */
   recordingHaptics: boolean;
+  /** Playback watermark (forced on for free; Unlimited may toggle). */
+  watermarkOnVideos: boolean;
   userPresets: UserPreset[];
   activeUserPresetId: string | null;
 };
@@ -114,6 +116,7 @@ export const DEFAULT_SETTINGS: Settings = {
   usePhoneRegularly: false,
   cameraZoom: null,
   recordingHaptics: false,
+  watermarkOnVideos: true,
   userPresets: [],
   activeUserPresetId: null,
 };
@@ -215,6 +218,10 @@ function migrate(raw: Partial<Settings>): Settings {
       typeof (raw as { recordingHaptics?: unknown }).recordingHaptics === 'boolean'
         ? Boolean((raw as { recordingHaptics: boolean }).recordingHaptics)
         : DEFAULT_SETTINGS.recordingHaptics,
+    watermarkOnVideos:
+      typeof (raw as { watermarkOnVideos?: unknown }).watermarkOnVideos === 'boolean'
+        ? Boolean((raw as { watermarkOnVideos: boolean }).watermarkOnVideos)
+        : DEFAULT_SETTINGS.watermarkOnVideos,
     userPresets: Array.isArray(raw.userPresets) ? raw.userPresets : [],
     activeUserPresetId:
       typeof raw.activeUserPresetId === 'string' ? raw.activeUserPresetId : null,

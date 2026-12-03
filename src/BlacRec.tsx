@@ -178,8 +178,11 @@ export default function BlacRec() {
   const [presetNameDraft, setPresetNameDraft] = useState('');
   const [renameDraft, setRenameDraft] = useState('');
   const [previewSlot, setPreviewSlot] = useState({ x: 0, y: 0, w: 0, h: 0 });
+  /** Main-page Start: keep idle UI + allow Home/multitasking while taking. */
+  const [mainUiRec, setMainUiRec] = useState(false);
   const phaseRef = useRef<Phase>('idle');
   const previewSlotRef = useRef<ElementRef<typeof View>>(null);
+  const mainUiRecRef = useRef(false);
   const keepStandbyRef = useRef(false);
   const exitStandbyRef = useRef<() => Promise<void>>(async () => {});
   const armStandbyVolumeRef = useRef<() => Promise<void>>(async () => {});
@@ -260,7 +263,10 @@ export default function BlacRec() {
     [settings.fps, videoOutput],
   );
 
-  const covering = phase !== 'idle';
+  // Standby / vol-down takes use the cover shell. Main Start keeps the home UI + Stop.
+  const covering =
+    phase === 'standby' ||
+    ((phase === 'starting' || phase === 'recording' || phase === 'stopping') && !mainUiRec);
   const torchOn = settings.flash && settings.lens !== 'front' && device?.hasTorch === true;
   const activeText =
     settings.textPresets.find((item) => item.id === settings.activeTextPresetId) ?? null;
@@ -321,9 +327,13 @@ export default function BlacRec() {
         setAppActive(true);
         return;
       }
-      // True background (home / other apps).
-      if (settingsRef.current.usePhoneRegularly && phaseRef.current !== 'idle') {
-        // Keep recording while they use the phone normally.
+      // True background (home / other apps) — keep take alive for phone-regularly / main Start.
+      if (
+        phaseRef.current !== 'idle' &&
+        (settingsRef.current.usePhoneRegularly ||
+          mainUiRecRef.current ||
+          keepStandbyRef.current)
+      ) {
         setAppActive(true);
         return;
       }
@@ -453,8 +463,39 @@ export default function BlacRec() {
       await armStandbyVolumeRef.current();
       return;
     }
+    mainUiRecRef.current = false;
+    setMainUiRec(false);
     setPhase('idle');
     await finishCover();
+  }
+
+  async function toggleMainRecording() {
+    const phaseNow = phaseRef.current;
+    if (phaseNow === 'recording' || phaseNow === 'starting' || phaseNow === 'stopping') {
+      await stopRef.current();
+      return;
+    }
+    if (phaseNow !== 'idle') {
+      return;
+    }
+    mainUiRecRef.current = true;
+    setMainUiRec(true);
+    // Background survival on iOS needs an active mic/audio session.
+    if (!settingsRef.current.mic) {
+      setSettings((current) => ({ ...current, mic: true }));
+      settingsRef.current = { ...settingsRef.current, mic: true };
+    }
+    await startRef.current();
+    if (cancelRef.current || phaseRef.current === 'idle') {
+      mainUiRecRef.current = false;
+      setMainUiRec(false);
+      return;
+    }
+    if (Platform.OS === 'android') {
+      void goToPhoneHome();
+    } else {
+      setMessage('Swipe Home — recording keeps going. Open BlacRec → Stop recording.');
+    }
   }
 
   powerRef.current = () => {
@@ -500,34 +541,52 @@ export default function BlacRec() {
     previousVolumeRef.current = current.volume;
     let armed = false;
     let lastVolume = 0.5;
+    let ignoreUntil = 0;
+    const hush = (ms = 220) => {
+      ignoreUntil = Date.now() + ms;
+    };
     const subscription = VolumeManager.addVolumeListener((result) => {
-      if (!armed) {
+      if (!armed || Date.now() < ignoreUntil) {
         lastVolume = result.volume;
         return;
       }
       const goingUp =
-        result.volume > lastVolume + 0.001 || (lastVolume >= 0.98 && result.volume >= 0.98);
+        result.volume > lastVolume + 0.012 || (lastVolume >= 0.97 && result.volume >= 0.97);
       const goingDown =
-        result.volume < lastVolume - 0.001 || (lastVolume <= 0.02 && result.volume <= 0.02);
+        result.volume < lastVolume - 0.012 || (lastVolume <= 0.03 && result.volume <= 0.03);
       lastVolume = result.volume;
       if (goingUp) {
+        hush();
         onUp?.();
-        void VolumeManager.setVolume(0.55, { showUI: false, playSound: false }).catch(() => {});
+        void VolumeManager.setVolume(0.55, { showUI: false, playSound: false })
+          .then(() => {
+            lastVolume = 0.55;
+            hush();
+          })
+          .catch(() => {});
         lastVolume = 0.55;
         return;
       }
       if (goingDown) {
-        void VolumeManager.setVolume(0.55, { showUI: false, playSound: false }).catch(() => {});
+        hush();
+        void VolumeManager.setVolume(0.55, { showUI: false, playSound: false })
+          .then(() => {
+            lastVolume = 0.55;
+            hush();
+          })
+          .catch(() => {});
         lastVolume = 0.55;
         onDown();
       }
     });
     await VolumeManager.showNativeVolumeUI({ enabled: false });
+    hush(450);
     await VolumeManager.setVolume(0.5, { showUI: false, playSound: false }).catch(() => {});
     lastVolume = 0.5;
     const armTimer = setTimeout(() => {
       armed = true;
-    }, 400);
+      hush(120);
+    }, 450);
     releaseVolumeRef.current = async () => {
       clearTimeout(armTimer);
       armed = false;
@@ -565,8 +624,15 @@ export default function BlacRec() {
 
   async function armStandbyVolumeButtons() {
     let taps = 0;
+    let lastTapAt = 0;
     let singleTimer: ReturnType<typeof setTimeout> | null = null;
     await parkVolumeListener(() => {
+      const now = Date.now();
+      // Ignore setVolume echo / bounce as a second tap.
+      if (now - lastTapAt < 90) {
+        return;
+      }
+      lastTapAt = now;
       taps += 1;
       if (taps >= 2) {
         if (singleTimer) {
@@ -575,19 +641,23 @@ export default function BlacRec() {
         }
         taps = 0;
         // Double vol-down: start or stop take, stay on cover.
-        if (phaseRef.current === 'standby') {
+        const phase = phaseRef.current;
+        if (phase === 'standby') {
           void startRef.current();
-        } else if (phaseRef.current === 'recording' || phaseRef.current === 'starting') {
+        } else if (phase === 'recording' || phase === 'starting') {
           void stopRef.current();
         }
         return;
+      }
+      if (singleTimer) {
+        clearTimeout(singleTimer);
       }
       singleTimer = setTimeout(() => {
         singleTimer = null;
         taps = 0;
         // Single vol-down: end take if any, leave cover → main.
         void exitStandbyRef.current();
-      }, 420);
+      }, 650);
     });
   }
 
@@ -627,6 +697,11 @@ export default function BlacRec() {
     setPhase('standby');
     await activateKeepAwakeAsync().catch(() => {});
     previousBrightnessRef.current = await Brightness.getBrightnessAsync().catch(() => null);
+    // Let idle volume effect release before we park standby listener.
+    await new Promise<void>((resolve) => setTimeout(resolve, 80));
+    if (!keepStandbyRef.current) {
+      return;
+    }
     try {
       await armStandbyVolumeButtons();
     } catch (error) {
@@ -880,8 +955,11 @@ export default function BlacRec() {
       .then((power) => setLowPower(power))
       .catch(() => {});
 
-    // Background keep-alive needs an active mic session when using the phone regularly.
-    if (settingsRef.current.usePhoneRegularly && !settingsRef.current.mic) {
+    // Background keep-alive needs an active mic session when leaving the app mid-take.
+    if (
+      (settingsRef.current.usePhoneRegularly || mainUiRecRef.current) &&
+      !settingsRef.current.mic
+    ) {
       setSettings((current) => ({ ...current, mic: true }));
       settingsRef.current = { ...settingsRef.current, mic: true };
     }
@@ -914,7 +992,12 @@ export default function BlacRec() {
 
     try {
       await activateKeepAwakeAsync();
-      if (settingsRef.current.usePhoneRegularly || settingsRef.current.mic) {
+      if (
+        settingsRef.current.usePhoneRegularly ||
+        settingsRef.current.mic ||
+        mainUiRecRef.current ||
+        keepStandbyRef.current
+      ) {
         // Keep AVAudioSession alive so iOS can continue the take after Home.
         await setAudioModeAsync({
           allowsRecording: true,
@@ -930,11 +1013,15 @@ export default function BlacRec() {
         return;
       }
       await beginRecorder(false);
-      if (settingsRef.current.usePhoneRegularly && !cancelRef.current) {
-        // Android: jump to launcher. iOS: never suspend (kills the take) — user swipes Home.
-        if (Platform.OS === 'android') {
-          void goToPhoneHome();
-        }
+      // Cover / phone-regularly path: Android → launcher.
+      // Main Start goes home from toggleMainRecording so Stop stays on return.
+      if (
+        settingsRef.current.usePhoneRegularly &&
+        !mainUiRecRef.current &&
+        !cancelRef.current &&
+        Platform.OS === 'android'
+      ) {
+        void goToPhoneHome();
       }
     } catch (error) {
       recorderRef.current = null;
@@ -1211,8 +1298,33 @@ export default function BlacRec() {
             ) : null}
 
             <Pressable
+              style={[
+                styles.secondaryButton,
+                (phase === 'recording' || phase === 'starting') && styles.recStopButton,
+              ]}
+              onPress={() => void toggleMainRecording()}
+            >
+              <Text
+                style={[
+                  styles.secondaryLabel,
+                  (phase === 'recording' || phase === 'starting') && styles.recStopLabel,
+                ]}
+              >
+                {phase === 'stopping'
+                  ? 'Stopping…'
+                  : phase === 'recording' || phase === 'starting'
+                    ? 'Stop recording'
+                    : 'Start recording'}
+              </Text>
+            </Pressable>
+            <Text style={styles.note}>
+              Start → leave to Home (swipe apps) while it records → open BlacRec → Stop.
+            </Text>
+
+            <Pressable
               style={styles.secondaryButton}
               onPress={() => void enterStandby()}
+              disabled={phase !== 'idle'}
             >
               <Text style={styles.secondaryLabel}>Standby</Text>
             </Pressable>
@@ -1683,7 +1795,11 @@ export default function BlacRec() {
         </Pressable>
       ) : null}
 
-      <RecordingsLibrary visible={recordingsOpen} onClose={() => setRecordingsOpen(false)} />
+      <RecordingsLibrary
+        visible={recordingsOpen}
+        onClose={() => setRecordingsOpen(false)}
+        showWatermark={!quota?.unlimited || settings.watermarkOnVideos}
+      />
 
       {needsAppLock ? (
         <AppLockGate pin={settings.appLockPin} onUnlock={() => setAppUnlocked(true)} />
@@ -2038,6 +2154,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
   },
   secondaryLabel: { color: '#fff', fontSize: 14, fontWeight: '600' },
+  recStopButton: {
+    backgroundColor: '#7f1d1d',
+    borderColor: '#fca5a5',
+  },
+  recStopLabel: {
+    color: '#fecaca',
+  },
   thumb: { width: 34, height: 34, borderRadius: 7, backgroundColor: '#000' },
   pinInput: {
     borderRadius: 10,

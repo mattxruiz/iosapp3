@@ -451,7 +451,31 @@ export default function AccountSidebar({
               }))
             }
           />
-          <Text style={styles.muted}>Soft vibrate when a take starts or stops.</Text>
+          <Text style={styles.muted}>Vibrate when a take starts or stops.</Text>
+
+          <Text style={styles.label}>Video watermark</Text>
+          {unlimited ? (
+            <>
+              <OptionRow
+                options={[
+                  { id: 'on', label: 'On' },
+                  { id: 'off', label: 'Off' },
+                ]}
+                selected={settings.watermarkOnVideos ? 'on' : 'off'}
+                onSelect={(value) =>
+                  onChangeSettings((current) => ({
+                    ...current,
+                    watermarkOnVideos: value === 'on',
+                  }))
+                }
+              />
+              <Text style={styles.muted}>www.blacrec.com on playback (Unlimited).</Text>
+            </>
+          ) : (
+            <Text style={styles.muted}>
+              Always on for free. Unlock Unlimited to hide www.blacrec.com.
+            </Text>
+          )}
 
           <Text style={styles.label}>App lock</Text>
           <OptionRow
